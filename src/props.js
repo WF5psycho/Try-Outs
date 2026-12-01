@@ -14,12 +14,12 @@ const STATUE_MODEL = new URL('../assets/models/statue.glb', import.meta.url).hre
  * @param {number} height metres tall
  */
 export function addStatue(scene, world, at, height = 5.5) {
-  // The collider goes in at once, so the statue is solid even before the model has loaded.
-  const radius = height * 0.2;
-  const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(at.x, height / 2, at.z));
-  world.createCollider(RAPIER.ColliderDesc.cylinder(height / 2, radius), body);
-
   new GLTFLoader().load(STATUE_MODEL, (gltf) => {
+    // The collider is added only once there is a statue to see: if the model
+    // cannot be loaded, the square is simply empty rather than blocked by nothing.
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(at.x, height / 2, at.z));
+    world.createCollider(RAPIER.ColliderDesc.cylinder(height / 2, height * 0.2), body);
+
     const model = gltf.scene;
     // The model is about one unit tall and centred on its middle: scale it up and stand it on the ground.
     const bounds = new THREE.Box3().setFromObject(model);
