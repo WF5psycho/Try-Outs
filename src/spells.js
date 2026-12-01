@@ -14,9 +14,10 @@ export class Spells {
    * @param {object} deps
    * @param {(amount: number) => void} deps.shake amount 0..1
    * @param {(amount: number, colour: string) => void} deps.flash screen flash, amount 0..1
+   * @param {(kind: 'light'|'heavy', point: THREE.Vector3) => void} deps.impact impact frames for a hit at a world point
    */
-  constructor({ scene, camera, pieces, particles, sfx, shake, flash }) {
-    Object.assign(this, { scene, camera, pieces, particles, sfx, shake, flash });
+  constructor({ scene, camera, pieces, particles, sfx, shake, flash, impact }) {
+    Object.assign(this, { scene, camera, pieces, particles, sfx, shake, flash, impact });
 
     // Ember: a bright core inside two soft shells, with its own light.
     this.orb = new THREE.Group();
@@ -109,6 +110,7 @@ export class Spells {
     this.sfx.boom(power, nearness);
     this.shake(nearness * (0.6 + power * 0.6));
     this.flash(nearness * 0.3 * (0.5 + power), '#ffd9a0');
+    if (nearness * (0.5 + power) > 0.7) this.impact('light', centre);
   }
 
   // --- Storm ---------------------------------------------------------------
@@ -116,8 +118,12 @@ export class Spells {
   /** Lightning from the sky onto whatever the ray from `origin` along `direction` reaches. */
   strike(origin, direction) {
     const hit = this.pieces.raycast(origin, direction, 220);
-    const target = hit ? hit.point : origin.clone().addScaledVector(direction, 70).setY(0);
-    if (hit && hit.piece) this.pieces.loosen(hit.piece);
+    this.strikeAt(hit ? hit.point : origin.clone().addScaledVector(direction, 70).setY(0), hit ? hit.piece : null);
+  }
+
+  /** Lightning onto a known point. `piece` is the stone standing there, if any. */
+  strikeAt(target, piece = null) {
+    if (piece) this.pieces.loosen(piece);
     // A tight, violent hit: little throw, lots of breaking.
     this.pieces.blast(target.clone().setY(Math.max(target.y, 0.3)), 2.4, 7, { breakRadius: 3.4, cuts: 3, lift: 0.6 });
 
@@ -129,6 +135,14 @@ export class Spells {
     this.sfx.thunder(nearness);
     this.shake(0.35 + nearness * 0.65);
     this.flash(0.25 + nearness * 0.35, '#dcebff');
+    if (nearness > 0.45) this.impact('light', target);
+  }
+
+  /** Where a ray from the eye meets stone or the ground; a point ahead on the ground if it meets neither. */
+  aimPoint(origin, direction, fallback = 60) {
+    const hit = this.pieces.raycast(origin, direction, 240);
+    if (hit) return { point: hit.point, piece: hit.piece };
+    return { point: origin.clone().addScaledVector(direction, fallback).setY(0), piece: null };
   }
 
   /** Lay the segment pool out as a jagged main stroke with a few forks. */

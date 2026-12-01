@@ -197,8 +197,117 @@ test('pointer input skips the hold times', () => {
   f('other'); f('open'); f('open'); f('fist');
   assert.equal(ember.of('launch').length, 1);
 
+  // A click that is the very first input still casts, on that same frame.
   const storm = setup();
-  storm.book.update({ present: true, kind: 'pointer', x: 5, y: 5, pose: 'other' }, DT);
   storm.book.update({ present: true, kind: 'pointer', x: 5, y: 5, pose: 'horns' }, DT);
   assert.equal(storm.of('strike').length, 1);
+});
+
+test('meteor and stasis: one-hand poses that cast once per hold', () => {
+  const meteor = setup();
+  meteor.hold('three', TIMING.castHold - 0.1, 300, 200);
+  assert.equal(meteor.of('meteor').length, 0);
+  meteor.hold('three', 0.3, 300, 200);
+  assert.deepEqual(meteor.of('meteor'), [{ x: 300, y: 200 }]);
+  assert.equal(meteor.book.activeSpell, 'meteor');
+  meteor.hold('three', 1, 300, 200);                 // still held during the cooldown: no second meteor yet
+  assert.equal(meteor.of('meteor').length, 1);
+
+  const stasis = setup();
+  stasis.hold('pinky', TIMING.castHold + 0.2);
+  assert.deepEqual(stasis.names(), ['stasis']);
+});
+
+test('singularity: both hands open gather it, closing them releases it', () => {
+  const { book, hold, names, of } = setup();
+  hold('open', 0.5, 400, 300);                       // first hand arrives alone: an ember starts
+  assert.equal(book.phase, Phase.CHARGING);
+  hold('both-open', TIMING.pairHold + TIMING.openHold + 0.2, 420, 300);
+  assert.equal(book.phase, Phase.GATHERING);
+  assert.ok(names().includes('charge-cancel'), 'the ember gives way');
+  hold('both-open', TIMING.gatherTime, 440, 280);
+  assert.equal(book.charge, 1);
+  hold('other', 0.1, 441, 281);                      // hands half closed
+  hold('fist', 0.1, 450, 300);
+  assert.deepEqual(of('singularity'), [{ power: 1, x: 440, y: 280 }]);
+  assert.equal(of('launch').length, 0, 'no ember was thrown');
+  assert.equal(book.activeSpell, 'singularity');
+});
+
+test('singularity: barely gathered, it fades instead of firing; dropping the pose cancels', () => {
+  const weak = setup();
+  weak.hold('both-open', TIMING.openHold + 0.2);
+  weak.hold('fist', 0.1);
+  assert.equal(weak.of('singularity').length, 0);
+  assert.ok(weak.names().includes('gather-cancel'));
+
+  const dropped = setup();
+  dropped.hold('both-open', 1.5);
+  dropped.hold('other', 1);
+  assert.ok(dropped.names().includes('gather-cancel'));
+  assert.equal(dropped.book.phase, Phase.READY);
+});
+
+test('lance: both hands pointing hold a beam that follows the aim, up to a limit', () => {
+  const { book, hold, names, of } = setup();
+  hold('point', 0.3, 100, 100);                      // first hand alone: the blade comes out
+  assert.equal(book.phase, Phase.ARMED);
+  hold('both-point', TIMING.pairHold + TIMING.openHold + 0.2, 200, 150);
+  assert.equal(book.phase, Phase.BEAMING);
+  assert.deepEqual(of('lance-start'), [{ x: 200, y: 150 }]);
+  hold('both-point', 0.5, 500, 180);
+  assert.deepEqual(of('lance').at(-1), { x: 500, y: 180 });
+  hold('other', TIMING.poseSlack + 0.1, 500, 180);
+  assert.equal(names().filter(n => n === 'lance-end').length, 1);
+  assert.equal(book.phase, Phase.COOLDOWN);
+
+  const long = setup();
+  long.hold('both-point', TIMING.lanceMax + 1);
+  assert.equal(long.names().filter(n => n === 'lance-end').length, 1, 'ends by itself');
+  assert.equal(long.names().filter(n => n === 'lance-start').length, 1, 'and does not restart during the cooldown');
+});
+
+test('tempest and rapture: two-hand one-shots take over from storm and lift', () => {
+  const tempest = setup();
+  tempest.hold('both-horns', TIMING.castHold + 0.2, 300, 300);
+  assert.deepEqual(tempest.of('tempest'), [{ x: 300, y: 300 }]);
+  assert.equal(tempest.of('strike').length, 0);
+
+  const rapture = setup();
+  rapture.hold('victory', 0.5, 300, 300);            // first hand alone starts a lift
+  assert.equal(rapture.book.phase, Phase.LIFTING);
+  rapture.hold('both-victory', TIMING.pairHold + TIMING.castHold + 0.2, 300, 300);
+  assert.deepEqual(rapture.names().filter(n => n !== 'lift'), ['lift-start', 'lift-end', 'rapture']);
+});
+
+test('a spell the caster cannot afford is refused once, not every frame, and others still work', () => {
+  const events = [];
+  const book = new Spellbook({
+    minLength: () => 60,
+    emit: (type, data) => events.push(data ? [type, data] : [type]),
+    allow: (spell) => spell !== 'meteor',
+  });
+  const hold = (pose, seconds) => { for (let t = 0; t < seconds; t += DT) book.update({ present: true, kind: 'hand', x: 0, y: 0, pose }, DT); };
+  hold('three', 0.6);
+  assert.deepEqual(events, [['denied', { spell: 'meteor' }]]);
+  hold('three', 0.3);
+  assert.equal(events.length, 1, 'still inside the pause');
+  hold('other', 1);
+  hold('horns', 0.6);
+  assert.equal(events.filter(e => e[0] === 'strike').length, 1);
+});
+
+test('a held spell can be interrupted from outside', () => {
+  const lift = setup();
+  lift.hold('victory', 0.5);
+  lift.book.interrupt();
+  assert.deepEqual(lift.names().slice(-1), ['lift-end']);
+  assert.equal(lift.book.phase, Phase.COOLDOWN);
+  lift.hold('victory', 0.3);                         // still held: does not restart during the pause
+  assert.equal(lift.names().filter(n => n === 'lift-start').length, 1);
+
+  const idle = setup();
+  idle.hold('other', 0.2);
+  idle.book.interrupt();                             // nothing held: nothing happens
+  assert.deepEqual(idle.events, []);
 });

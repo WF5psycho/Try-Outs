@@ -1,29 +1,61 @@
-// The scenery (sky, ground, light, props) and the blueprint for the monuments
-// that can be cut. Monuments are described as lists of convex parts; the
-// pieces module turns those into meshes and physics bodies.
+// The world: a medieval castle town on green fields. This file holds the
+// scenery (sky, ground, light, plants) and the blueprints for everything that
+// can be broken. Buildings are described as lists of convex parts; the pieces
+// module turns those into meshes and physics bodies.
 import * as THREE from 'three';
 import { box, prism, extrude } from './geom.js';
 
-const rgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
+/** A colour for geom.js that also says which material the part is made of. */
+function paint(hex, kind) {
+  const c = new THREE.Color(hex), rgb = [c.r, c.g, c.b];
+  rgb.kind = kind;
+  return rgb;
+}
 
 export const PALETTE = {
-  sand: rgb('#e6c9a8'),
-  sandDark: rgb('#c9a27f'),
-  basalt: rgb('#5b4f6e'),
-  teal: rgb('#2ec4b6'),
-  gold: rgb('#f2b85c'),
-  core: rgb('#fff1dc'),   // freshly cut stone
+  stone: paint('#b3b4bd', 'stone'),
+  stoneDark: paint('#8a8b96', 'stone'),
+  stoneLight: paint('#d0d0d8', 'stone'),
+  plaster: paint('#f2e8cf', 'plaster'),
+  plasterWarm: paint('#ead7ae', 'plaster'),
+  wood: paint('#9a6a3e', 'wood'),
+  woodDark: paint('#63432a', 'wood'),
+  roofRed: paint('#c2513f', 'roof'),
+  roofSlate: paint('#5b6f8f', 'roof'),
+  roofPurple: paint('#7a55b0', 'roof'),
+  thatch: paint('#d6b25e', 'roof'),
+  leaf: paint('#5aa84e', 'plain'),
+  leafDark: paint('#3f8a45', 'plain'),
+  pine: paint('#2f7048', 'plain'),
+  straw: paint('#e0c676', 'plain'),
+  red: paint('#c8323c', 'plain'),
+  blue: paint('#2f6fd0', 'plain'),
+  gold: paint('#f2c14e', 'plain'),
+  core: paint('#f6efdd', 'plain'),   // freshly cut faces
 };
 
 // The light comes from behind the player's left shoulder so the faces they look at are lit.
-export const SUN_DIR = new THREE.Vector3(-0.72, 0.4, 0.5).normalize();
-// A pale moon hangs over the horizon ahead; it is scenery, not the light source.
-const MOON_DIR = new THREE.Vector3(-0.5, 0.3, -0.8).normalize();
-const HORIZON = new THREE.Color('#f59a73');
+export const SUN_DIR = new THREE.Vector3(-0.62, 0.62, 0.48).normalize();
+// A pale daytime moon hangs over the castle; it is scenery, not the light source.
+const MOON_DIR = new THREE.Vector3(-0.5, 0.34, -0.8).normalize();
+const HORIZON = new THREE.Color('#d9ecff');
 
-// --- Monuments -------------------------------------------------------------
+/** Where the walkable land is centred, and how far from that centre the player may go. */
+export const ARENA = { x: 0, z: -40, radius: 135 };
+
+// Dirt roads, as chains of [x, z] points. Also used to keep trees off them.
+const ROADS = [
+  [[0, 22], [0, -44], [0, -78]],
+  [[-34, -14], [34, -14]],
+  [[0, -30], [-18, -40], [-32, -46]],
+  [[10, -14], [30, -34], [46, -52]],
+];
+
+// --- Buildings -------------------------------------------------------------
 
 const GAP = 0.004; // keeps stacked parts from starting out interpenetrating
+const Q = Math.PI / 4;
+const P = PALETTE;
 
 class Blueprint {
   constructor(building, x, z, rotY = 0) {
@@ -49,198 +81,230 @@ class Blueprint {
     }
     return y;
   }
-}
-
-const Q = Math.PI / 4;
-const P = PALETTE;
-
-// Each builder returns the parts of one monument. `id` must be unique: spells
-// treat all parts sharing an id as one structure.
-
-function spire(id, x, z, rot, k = 1) {
-  const b = new Blueprint(id, x, z, rot);
-  b.stack(0, 0, 0, [
-    [box(5.4 * k, 0.9, 5.4 * k, P.basalt), 0.9],
-    [box(4.3 * k, 0.7, 4.3 * k, P.sandDark), 0.7],
-    [box(3.3 * k, 3.6 * k, 3.3 * k, P.sand, 0.88), 3.6 * k],
-    [box(3.1 * k, 0.36, 3.1 * k, P.teal), 0.36],
-    [box(2.75 * k, 3.4 * k, 2.75 * k, P.sand, 0.86), 3.4 * k],
-    [box(2.55 * k, 0.32, 2.55 * k, P.teal), 0.32],
-    [box(2.25 * k, 3.2 * k, 2.25 * k, P.sand, 0.84), 3.2 * k],
-    [box(2.05 * k, 0.28, 2.05 * k, P.teal), 0.28],
-    [box(1.78 * k, 2.8 * k, 1.78 * k, P.sand, 0.8), 2.8 * k],
-    [prism(4, 1.22 * k, 0, 2.3 * k, P.gold, Q), 2.3 * k],
-  ]);
-  return b.parts;
-}
-
-function gate(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  let top = 0;
-  for (const lx of [-3.4, 3.4]) {
-    top = b.stack(lx, 0, 0, [
-      [box(2.3, 0.6, 2.3, P.basalt), 0.6],
-      [box(1.75, 6.0, 1.75, P.sand, 0.92), 6.0],
-      [box(2.15, 0.5, 2.15, P.teal), 0.5],
-    ]);
-  }
-  top = b.stack(0, 0, top, [
-    [box(9.6, 1.5, 2.3, P.sand), 1.5],
-    [box(6.2, 0.9, 1.9, P.sandDark, 0.82, 0.9), 0.9],
-  ]);
-  b.add(extrude([[-2.1, -0.8], [2.1, -0.8], [0, 0.8]], 1.4, P.gold), 0, top + 0.8, 0);
-  return b.parts;
-}
-
-function colonnade(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  const top = b.stack(0, 0, 0, [
-    [box(17, 0.7, 7, P.basalt), 0.7],
-    [box(15.6, 0.6, 5.6, P.sandDark), 0.6],
-  ]);
-  let beamY = top;
-  for (const lx of [-6, -3, 0, 3, 6]) {
-    beamY = b.stack(lx, 0, top, [
-      [prism(8, 0.86, 0.86, 0.4, P.sandDark), 0.4],
-      [prism(10, 0.64, 0.53, 5.6, P.sand), 5.6],
-      [box(1.5, 0.45, 1.5, P.teal), 0.45],
-    ]);
-  }
-  beamY = b.stack(0, 0, beamY, [[box(14.2, 1.1, 2.0, P.sand), 1.1]]);
-  b.add(extrude([[-7.3, -1.3], [7.3, -1.3], [0, 1.3]], 2.0, P.sandDark), 0, beamY + 1.3, 0);
-  return b.parts;
-}
-
-function totem(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  b.stack(0, 0, 0, [
-    [box(5.2, 4.4, 5.2, P.basalt), 4.4, 0],
-    [box(4.3, 3.8, 4.3, P.sand), 3.8, 0.5],
-    [box(3.5, 3.2, 3.5, P.teal), 3.2, 1.0],
-    [box(2.8, 2.7, 2.8, P.sand), 2.7, 1.5],
-    [box(2.1, 2.2, 2.1, P.basalt), 2.2, 2.0],
-    [prism(5, 1.0, 0, 3.0, P.gold), 3.0, 0],
-  ]);
-  return b.parts;
-}
-
-function monolith(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  b.stack(0, 0, 0, [
-    [box(2.4, 0.5, 1.7, P.basalt), 0.5],
-    [box(1.6, 2.6, 0.95, P.sand, 0.94), 2.6],
-    [box(1.56, 0.22, 0.95, P.teal), 0.22],
-    [box(1.5, 2.4, 0.9, P.sand, 0.78), 2.4],
-  ]);
-  return b.parts;
-}
-
-function trilithon(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  let top = 0;
-  for (const lx of [-1.9, 1.9]) top = b.stack(lx, 0, 0, [[box(1.5, 4.6, 1.1, P.sandDark, 0.85), 4.6]]);
-  b.stack(0, 0, top, [[box(5.8, 1.0, 1.4, P.sand), 1.0]]);
-  return b.parts;
-}
-
-function stone(id, x, z, rot, h, wide = false) {
-  const b = new Blueprint(id, x, z, rot);
-  b.stack(0, 0, 0, [[box(wide ? 1.9 : 1.5, h, 0.9, wide ? P.sand : P.sandDark, 0.7), h]]);
-  return b.parts;
-}
-
-/** Stepped pyramid with a shrine on top. */
-function ziggurat(id, x, z, rot) {
-  const b = new Blueprint(id, x, z, rot);
-  const top = b.stack(0, 0, 0, [
-    [box(22, 2.2, 22, P.sandDark, 0.93), 2.2],
-    [box(17, 2.2, 17, P.sand, 0.92), 2.2],
-    [box(12.5, 2.2, 12.5, P.sandDark, 0.9), 2.2],
-    [box(8.4, 2.2, 8.4, P.sand, 0.88), 2.2],
-    [box(6.2, 0.4, 6.2, P.teal), 0.4],
-  ]);
-  let roof = top;
-  for (const [lx, lz] of [[-2.2, -2.2], [2.2, -2.2], [2.2, 2.2], [-2.2, 2.2]]) {
-    roof = b.stack(lx, lz, top, [[prism(8, 0.5, 0.42, 3.2, P.sand), 3.2]]);
-  }
-  b.stack(0, 0, roof, [
-    [box(6.0, 0.6, 6.0, P.basalt), 0.6],
-    [prism(4, 3.6, 0, 2.6, P.gold, Q), 2.6],
-  ]);
-  return b.parts;
-}
-
-/** Ring of uprights joined by lintels. Each pair is its own structure. */
-function henge(id, x, z, radius, pairs) {
-  const parts = [];
-  for (let i = 0; i < pairs; i++) {
-    const a = (i / pairs) * Math.PI * 2;
-    // Face the lintel along the ring's tangent.
-    parts.push(...trilithon(`${id}-${i}`, x + Math.cos(a) * radius, z + Math.sin(a) * radius, -a + Math.PI / 2));
-  }
-  const b = new Blueprint(`${id}-altar`, x, z, 0.3);
-  b.stack(0, 0, 0, [[box(3.4, 0.9, 2.0, P.basalt), 0.9], [box(2.6, 0.5, 1.5, P.teal), 0.5]]);
-  parts.push(...b.parts);
-  return parts;
-}
-
-/** A row of free-standing pillars. */
-function avenue(id, x, z, rot, count, spacing) {
-  const parts = [];
-  const c = Math.cos(rot), s = Math.sin(rot);
-  for (let i = 0; i < count; i++) {
-    for (const side of [-1, 1]) {
-      const along = (i - (count - 1) / 2) * spacing, across = side * 4;
-      const b = new Blueprint(`${id}-${i}${side > 0 ? 'r' : 'l'}`, x + along * c + across * s, z - along * s + across * c, rot);
-      b.stack(0, 0, 0, [
-        [box(1.7, 0.5, 1.7, P.basalt), 0.5],
-        [prism(8, 0.6, 0.5, 4.4, P.sand), 4.4],
-        [box(1.3, 0.4, 1.3, P.teal), 0.4],
-        [prism(4, 0.7, 0, 0.9, P.gold, Q), 0.9],
-      ]);
-      parts.push(...b.parts);
+  /** A row of battlement blocks standing on y, centred on (lx, lz), running along local X or Z. */
+  merlons(lx, lz, y, length, count, alongX, colour = P.stone) {
+    for (let i = 0; i < count; i++) {
+      const along = (i - (count - 1) / 2) * (length / count);
+      this.add(box(alongX ? 1.1 : 0.9, 1.0, alongX ? 0.9 : 1.1, colour), lx + (alongX ? along : 0), y + 0.5 + GAP, lz + (alongX ? 0 : along));
     }
   }
+}
+
+// Each builder returns the parts of one structure. `id` must be unique: spells
+// treat all parts sharing an id as one structure.
+
+/** The castle keep: a square tower with four corner turrets. */
+function keep(id, x, z, rot) {
+  const b = new Blueprint(id, x, z, rot);
+  const top = b.stack(0, 0, 0, [
+    [box(14.8, 1.2, 14.8, P.stoneDark), 1.2],
+    [box(14, 7, 14, P.stone), 7],
+    [box(14.6, 0.5, 14.6, P.stoneLight), 0.5],
+    [box(13.6, 7, 13.6, P.stone, 0.98), 7],
+    [box(14.4, 0.9, 14.4, P.stoneDark), 0.9],
+  ]);
+  for (const side of [-1, 1]) {
+    b.merlons(0, side * 6.7, top, 12, 5, true);
+    b.merlons(side * 6.7, 0, top, 9.6, 4, false);
+  }
+  b.stack(0, 0, top, [[prism(4, 7.4, 0, 3.6, P.roofSlate, Q), 3.6]]);
+  for (const [sx, sz, flag] of [[-1, -1, P.red], [1, -1, P.blue], [1, 1, P.red], [-1, 1, P.blue]]) {
+    const lx = sx * 9.4, lz = sz * 9.4;   // just clear of the keep's corners
+    const roof = b.stack(lx, lz, 0, [
+      [prism(8, 2.5, 2.3, 9, P.stone), 9],
+      [prism(8, 2.3, 2.2, 9, P.stone), 9],
+      [prism(8, 2.7, 2.7, 0.7, P.stoneLight), 0.7],
+      [prism(8, 3.0, 0, 4.6, P.roofSlate), 4.6],
+      [prism(4, 0.09, 0.09, 2.6, P.woodDark), 2.6],
+    ]);
+    b.add(box(1.7, 0.9, 0.06, flag), lx + 0.95, roof - 0.55, lz);
+  }
+  return b.parts;
+}
+
+/** Two gate towers joined by a wall over the road. */
+function gatehouse(id, x, z, rot) {
+  const b = new Blueprint(id, x, z, rot);
+  let top = 0;
+  for (const lx of [-5.2, 5.2]) {
+    top = b.stack(lx, 0, 0, [
+      [box(4.8, 1.0, 4.8, P.stoneDark), 1.0],
+      [box(4.1, 4.5, 4.1, P.stone), 4.5],
+      [box(4.1, 4.5, 4.1, P.stone), 4.5],
+      [box(4.7, 0.8, 4.7, P.stoneDark), 0.8],
+    ]);
+    for (const [mx, mz] of [[-1.7, -1.7], [1.7, -1.7], [1.7, 1.7], [-1.7, 1.7]]) {
+      b.add(box(1.2, 1.1, 1.2, P.stone), lx + mx, top + 0.55 + GAP, mz);
+    }
+  }
+  // The wall over the gate hangs between the towers.
+  const over = b.stack(0, 0, 5.2, [
+    [box(6.28, 3.0, 2.4, P.stone), 3.0],
+    [box(6.28, 0.5, 2.9, P.stoneLight), 0.5],
+  ]);
+  b.merlons(0, 0, over, 6, 3, true);
+  b.add(box(1.5, 2.4, 0.08, P.blue), 0, 6.6, 1.25);
+  return b.parts;
+}
+
+/** A length of curtain wall with battlements. */
+function wall(id, x, z, rot, length) {
+  const b = new Blueprint(id, x, z, rot);
+  const top = b.stack(0, 0, 0, [
+    [box(length, 5.2, 1.8, P.stone), 5.2],
+    [box(length, 0.5, 2.4, P.stoneDark), 0.5],
+  ]);
+  b.merlons(0, 0.7, top, length - 0.8, Math.floor(length / 2.2), true);
+  return b.parts;
+}
+
+function roundTower(id, x, z, radius, height, roof) {
+  const b = new Blueprint(id, x, z, 0);
+  b.stack(0, 0, 0, [
+    [prism(10, radius * 1.15, radius * 1.1, 1, P.stoneDark), 1],
+    [prism(10, radius, radius * 0.96, height / 2, P.stone), height / 2],
+    [prism(10, radius * 0.96, radius * 0.92, height / 2, P.stone), height / 2],
+    [prism(10, radius * 1.15, radius * 1.15, 0.7, P.stoneLight), 0.7],
+    [prism(10, radius * 1.35, 0, radius * 1.7, roof), radius * 1.7],
+  ]);
+  return b.parts;
+}
+
+/** A timber-framed house: stone footing, plaster walls, a pitched roof and a chimney. */
+function house(id, x, z, rot, w, d, roof, storeys = 1) {
+  const b = new Blueprint(id, x, z, rot);
+  const items = [
+    [box(w + 0.4, 0.6, d + 0.4, P.stoneDark), 0.6],
+    [box(w, 2.9, d, P.plaster), 2.9],
+    [box(w + 0.2, 0.3, d + 0.2, P.woodDark), 0.3],
+  ];
+  let width = w;
+  if (storeys > 1) {
+    // The upper floor juts out over the lower one.
+    width = w + 0.7;
+    items.push([box(width, 2.6, d + 0.7, P.plasterWarm), 2.6], [box(width + 0.2, 0.3, d + 0.9, P.woodDark), 0.3]);
+  }
+  const eaves = b.stack(0, 0, 0, items);
+  const rise = width * 0.5, half = width / 2 + 0.6;
+  b.add(extrude([[-half, -rise / 2], [half, -rise / 2], [0, rise / 2]], d + 1.2, roof), 0, eaves + rise / 2 + GAP, 0);
+  // A chimney against the back gable, rising past the ridge, and a door on the front.
+  b.stack(0, -((d + 1.2) / 2 + 0.52), 0, [[box(1.1, eaves + rise * 1.15, 1.0, P.stoneDark), eaves + rise * 1.15]]);
+  b.add(box(1.1, 2.0, 0.12, P.woodDark), w * 0.15, 0.6 + 1.0 + GAP, d / 2 + 0.07);
+  return b.parts;
+}
+
+function chapel(id, x, z, rot) {
+  const b = new Blueprint(id, x, z, rot);
+  const eaves = b.stack(0, 0, 0, [
+    [box(8.4, 0.7, 13.4, P.stoneDark), 0.7],
+    [box(7.6, 5.2, 12.6, P.stoneLight), 5.2],
+    [box(8.0, 0.4, 13.0, P.stoneDark), 0.4],
+  ]);
+  b.add(extrude([[-4.6, -1.9], [4.6, -1.9], [0, 1.9]], 13.6, P.roofSlate), 0, eaves + 1.9 + GAP, 0);
+  // Bell tower at the front, with a spire and a gold cross.
+  const spire = b.stack(0, 9.25, 0, [
+    [box(5.0, 0.8, 5.0, P.stoneDark), 0.8],
+    [box(4.2, 6.5, 4.2, P.stone), 6.5],
+    [box(4.2, 5.5, 4.2, P.stone), 5.5],
+    [box(4.8, 0.6, 4.8, P.stoneLight), 0.6],
+    [prism(4, 3.3, 0, 6.5, P.roofSlate, Q), 6.5],
+    [box(0.16, 1.6, 0.16, P.gold), 1.6],
+  ]);
+  b.add(box(0.9, 0.16, 0.16, P.gold), 0, spire - 0.5, 9.25 + 0.17);
+  return b.parts;
+}
+
+/** A wizard's tower: thin, tall, with a wider room under a pointed purple roof. */
+function wizardTower(id, x, z) {
+  const b = new Blueprint(id, x, z, 0.3);
+  b.stack(0, 0, 0, [
+    [prism(8, 3.6, 3.2, 2, P.stoneDark), 2],
+    [prism(8, 2.7, 2.5, 8, P.stone), 8],
+    [prism(8, 2.5, 2.3, 8, P.stone), 8],
+    [prism(8, 2.3, 3.6, 1.5, P.stoneLight), 1.5],
+    [prism(8, 3.6, 3.6, 4.2, P.plaster), 4.2],
+    [prism(8, 4.0, 4.0, 0.5, P.woodDark), 0.5],
+    [prism(8, 4.4, 0, 8, P.roofPurple), 8],
+    [prism(6, 0.55, 0.55, 0.9, P.gold), 0.9],
+  ]);
+  return b.parts;
+}
+
+function marketStall(id, x, z, rot, cloth) {
+  const b = new Blueprint(id, x, z, rot);
+  for (const [lx, lz] of [[-1.5, -1.0], [1.5, -1.0], [1.5, 1.0], [-1.5, 1.0]]) {
+    b.stack(lx, lz, 0, [[box(0.2, 2.5, 0.2, P.woodDark), 2.5]]);
+  }
+  b.stack(0, 0, 0, [[box(2.6, 0.95, 1.6, P.wood), 0.95]]);
+  b.add(extrude([[-1.9, -0.45], [1.9, -0.45], [0, 0.45]], 2.6, cloth), 0, 2.5 + 0.45 + GAP * 2, 0);
+  return b.parts;
+}
+
+function well(id, x, z) {
+  const b = new Blueprint(id, x, z, 0.4);
+  b.stack(0, 0, 0, [[prism(10, 1.35, 1.35, 1.0, P.stone), 1.0]]);
+  for (const lx of [-1.55, 1.55]) b.stack(lx, 0, 0, [[box(0.22, 2.9, 0.22, P.woodDark), 2.9]]);
+  b.add(extrude([[-2.0, -0.4], [2.0, -0.4], [0, 0.4]], 1.8, P.roofRed), 0, 2.9 + 0.4 + GAP * 2, 0);
+  return b.parts;
+}
+
+/** A straw training dummy on a post. */
+function dummy(id, x, z, rot) {
+  const b = new Blueprint(id, x, z, rot);
+  b.stack(0, 0, 0, [
+    [box(0.9, 0.15, 0.9, P.woodDark), 0.15],
+    [box(0.22, 0.9, 0.22, P.wood), 0.9],
+    [prism(8, 0.42, 0.34, 0.95, P.straw), 0.95],
+    [box(1.6, 0.16, 0.16, P.wood), 0.16],
+    [prism(8, 0.25, 0.25, 0.44, P.straw), 0.44],
+  ]);
+  return b.parts;
+}
+
+function tree(id, x, z, size, pine) {
+  const b = new Blueprint(id, x, z, x * 1.7);
+  const k = size;
+  if (pine) {
+    b.stack(0, 0, 0, [
+      [prism(6, 0.38 * k, 0.28 * k, 2.0 * k, P.woodDark), 2.0 * k],
+      [prism(7, 2.3 * k, 1.0 * k, 2.1 * k, P.pine), 2.1 * k],
+      [prism(7, 1.8 * k, 0.7 * k, 2.0 * k, P.pine), 2.0 * k],
+      [prism(7, 1.25 * k, 0, 2.4 * k, P.pine), 2.4 * k],
+    ]);
+  } else {
+    b.stack(0, 0, 0, [
+      [prism(6, 0.5 * k, 0.38 * k, 2.6 * k, P.wood), 2.6 * k],
+      [prism(8, 1.5 * k, 2.7 * k, 1.5 * k, P.leafDark), 1.5 * k],
+      [prism(8, 2.7 * k, 2.5 * k, 1.5 * k, P.leaf), 1.5 * k],
+      [prism(8, 2.5 * k, 0.9 * k, 1.9 * k, P.leaf), 1.9 * k],
+    ]);
+  }
+  return b.parts;
+}
+
+/** A little pile of crates and a barrel. Each one is its own target. */
+function goods(id, x, z, rot) {
+  const parts = [];
+  const spots = [[0, 0, 1.0], [1.15, 0.1, 0.9], [0.5, 0.05, 0.8, 1.0]];
+  spots.forEach(([lx, lz, size, lift = 0], i) => {
+    const b = new Blueprint(`${id}-${i}`, x, z, rot);
+    b.add(box(size, size, size, i % 2 ? P.woodDark : P.wood), lx, lift + size / 2 + (lift ? GAP : 0), lz, i * 0.3);
+    parts.push(...b.parts);
+  });
+  const barrel = new Blueprint(`${id}-barrel`, x, z, rot);
+  barrel.stack(-1.2, 0.3, 0, [[prism(10, 0.45, 0.45, 1.1, P.wood), 1.1]]);
+  parts.push(...barrel.parts);
   return parts;
 }
 
-/** Every breakable part in the world, in its starting pose. */
-export function monumentParts() {
-  return [
-    // In view from where the player starts.
-    ...spire('spire', -5.0, -35.6, 0.35),
-    ...gate('gate', 7.8, -22.7, -0.28),
-    ...colonnade('colonnade', -28.0, -41.5, 0.55),
-    ...totem('totem', 4.2, -59.9, 0.2),
-    ...monolith('monolith', -4.8, -13.2, 0.45),
-    ...trilithon('trilithon', 19.5, -26.0, -0.7),
-    ...stone('stone0', 14.5, -31.5, 0.3, 3.8),
-    ...stone('stone1', 24.5, -32.0, -0.4, 5.2, true),
-    ...stone('stone2', 26.5, -24.0, 1.1, 3.2),
-    ...stone('stone3', 13.0, -15.5, -0.9, 2.6, true),
-
-    // Further out: worth the walk.
-    ...ziggurat('ziggurat', -52, -96, 0.25),
-    ...henge('henge', 52, -84, 10, 6),
-    ...avenue('avenue', 2, -92, Math.PI / 2, 4, 9),
-    ...spire('spire-east', 62, -38, -0.5, 0.8),
-    ...gate('gate-west', -62, -14, 1.2),
-    ...totem('totem-north', 6, -128, 0.9),
-    ...monolith('monolith-east', 38, -52, -0.3),
-    ...monolith('monolith-west', -34, -70, 1.0),
-
-    // Behind the starting point.
-    ...colonnade('colonnade-south', 34, 36, 2.6),
-    ...spire('spire-south', -30, 44, 0.1, 0.9),
-    ...trilithon('trilithon-south', -6, 28, 0.2),
-    ...stone('stone4', 10, 22, 0.7, 4.4, true),
-    ...stone('stone5', -22, 16, -0.5, 3.4),
-  ];
+function bannerPole(id, x, z, rot, cloth) {
+  const b = new Blueprint(id, x, z, rot);
+  const top = b.stack(0, 0, 0, [[box(0.5, 0.3, 0.5, P.stoneDark), 0.3], [box(0.14, 5.2, 0.14, P.woodDark), 5.2]]);
+  b.add(box(1.5, 2.2, 0.06, cloth), 0.83, top - 1.2, 0);
+  return b.parts;
 }
 
-// --- Scenery ---------------------------------------------------------------
-
-/** Deterministic pseudo-random numbers so the scenery is the same every load. */
+/** Deterministic pseudo-random numbers so the world is the same every load. */
 function mulberry(seed) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -250,27 +314,130 @@ function mulberry(seed) {
   };
 }
 
+/** Distance from (x, z) to the nearest road. */
+function roadDistance(x, z) {
+  let best = Infinity;
+  for (const road of ROADS) {
+    for (let i = 0; i < road.length - 1; i++) {
+      const [ax, az] = road[i], [bx, bz] = road[i + 1];
+      const dx = bx - ax, dz = bz - az;
+      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+      best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+    }
+  }
+  return best;
+}
+
+// Where buildings stand, as [x, z, radius]: trees and grass keep clear of these.
+const FOOTPRINTS = [
+  [0, -86, 16], [0, -48, 30], [-34, -52, 12], [48, -58, 7], [0, -14, 16], [20, -6, 9],
+  [-20, -12, 8], [-25, -30, 8], [20, -27, 8], [28, -13, 8], [-12, -36, 8], [15, 17, 8], [-17, 19, 8], [3, 31, 8],
+  [-52, -20, 6], [56, -12, 6], [0, 0, 9],
+];
+
+function trees() {
+  const rand = mulberry(11), parts = [];
+  let placed = 0;
+  for (let attempt = 0; attempt < 400 && placed < 34; attempt++) {
+    const a = rand() * Math.PI * 2, r = 24 + Math.sqrt(rand()) * 105;
+    const x = ARENA.x + Math.cos(a) * r, z = ARENA.z + Math.sin(a) * r;
+    if (roadDistance(x, z) < 6 || FOOTPRINTS.some(([fx, fz, fr]) => Math.hypot(x - fx, z - fz) < fr + 3)) continue;
+    parts.push(...tree(`tree${placed}`, x, z, 0.85 + rand() * 0.7, rand() < 0.45));
+    placed++;
+  }
+  return parts;
+}
+
+/** Every breakable part in the world, in its starting pose. */
+export function monumentParts() {
+  return [
+    // The town square, where the player starts.
+    ...well('well', -7.5, -8.5),
+    ...marketStall('stall-red', 7.5, -9.5, -0.4, P.red),
+    ...marketStall('stall-blue', 11.5, -19, -1.0, P.blue),
+    ...marketStall('stall-gold', -10.5, -20, 0.7, P.gold),
+    ...goods('goods-a', 10.5, -6.5, 0.5),
+    ...goods('goods-b', -13.5, -16, -0.7),
+    ...goods('goods-c', 14.5, -23, 1.2),
+    ...bannerPole('pole-a', -4.5, -24, 0, P.red),
+    ...bannerPole('pole-b', 4.5, -24, 0, P.blue),
+    // The training yard.
+    ...[0, 1, 2, 3, 4].flatMap(i => dummy(`dummy${i}`, 16 + i * 2.3, -3.5 - i * 0.5, -0.5)),
+
+    // Houses around the square, and a few behind the starting point.
+    ...house('house-smith', -20, -12, 0.5, 6.5, 7.5, P.roofRed),
+    ...house('house-inn', -25, -30, 0.25, 7.5, 9, P.thatch, 2),
+    ...house('house-baker', 20, -27, -0.5, 6.5, 7, P.thatch),
+    ...house('house-guild', 28, -13, -1.2, 7, 8.5, P.roofRed, 2),
+    ...house('house-weaver', -12, -36, 0.1, 6, 7, P.roofSlate),
+    ...house('house-farm', 15, 17, 2.8, 7, 8, P.thatch),
+    ...house('house-mill', -17, 19, -2.6, 6.5, 7.5, P.roofRed, 2),
+    ...house('house-south', 3, 31, 3.1, 6, 7, P.roofSlate),
+
+    // The castle: gatehouse, curtain wall with corner towers, and the keep behind them.
+    ...gatehouse('gatehouse', 0, -48, 0),
+    ...wall('wall-west', -15.4, -48, 0, 15.6),
+    ...wall('wall-east', 15.4, -48, 0, 15.6),
+    ...roundTower('tower-west', -26.2, -48, 3.0, 9, P.roofSlate),
+    ...roundTower('tower-east', 26.2, -48, 3.0, 9, P.roofSlate),
+    ...keep('keep', 0, -86, 0),
+
+    // Landmarks further out.
+    ...chapel('chapel', -34, -52, 0.6),
+    ...wizardTower('wizard-tower', 48, -58),
+    ...roundTower('watch-west', -52, -20, 2.4, 8, P.roofRed),
+    ...roundTower('watch-east', 56, -12, 2.4, 8, P.roofRed),
+
+    ...trees(),
+  ];
+}
+
+// --- Scenery ---------------------------------------------------------------
+
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** Where the walkable plain is centred, and how far from that centre the player may go. */
-export const ARENA = { x: 0, z: -40, radius: 135 };
-
-function duneHeight(x, z) {
-  // The plain is flat so pieces land where they appear to. Dunes rise beyond it.
-  const far = smoothstep(ARENA.radius + 20, ARENA.radius + 130, Math.hypot(x - ARENA.x, z - ARENA.z));
-  const waves = Math.sin(x * 0.021 + 1.3) * Math.cos(z * 0.017) * 7 + Math.sin(x * 0.05 + z * 0.043) * 2.5 + 6;
+function hillHeight(x, z) {
+  // The land is flat where things stand and fall, so pieces land where they appear to. Hills rise beyond it.
+  const far = smoothstep(ARENA.radius + 20, ARENA.radius + 150, Math.hypot(x - ARENA.x, z - ARENA.z));
+  const waves = Math.sin(x * 0.019 + 1.3) * Math.cos(z * 0.016) * 9 + Math.sin(x * 0.045 + z * 0.04) * 3 + 9;
   return far * waves;
 }
 
+function loadTexture(name) {
+  const texture = new THREE.TextureLoader().load(new URL(`../assets/tex/${name}.jpg`, import.meta.url).href);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // Mirrored tiling: every tile meets its own reflection, so no seams show.
+  texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+// The generated deep-space panorama shown when a singularity collapses.
+const COSMOS_IMAGE = new URL('../assets/img/cosmos.jpg', import.meta.url).href;
+// Where the big galaxy sits in that image, as a fraction of its width.
+const GALAXY_U = 0.52;
+
 function makeSky() {
+  const cosmosMap = new THREE.TextureLoader().load(COSMOS_IMAGE);
+  cosmosMap.colorSpace = THREE.SRGBColorSpace;
+  // Wrapped twice around the sky, mirrored, so the left and right edges always meet themselves.
+  cosmosMap.wrapS = THREE.MirroredRepeatWrapping;
+  cosmosMap.wrapT = THREE.ClampToEdgeWrapping;
+  // No mipmaps: the wrap-around seam would otherwise show as a thin line.
+  cosmosMap.generateMipmaps = false;
+  cosmosMap.minFilter = THREE.LinearFilter;
+
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
-      top: { value: new THREE.Color('#141a4a') },
-      mid: { value: new THREE.Color('#6a3d9a') },
+      top: { value: new THREE.Color('#2f6fd6') },
+      mid: { value: new THREE.Color('#7fb4f2') },
       horizon: { value: HORIZON },
       moonDir: { value: MOON_DIR },
-      moonColor: { value: new THREE.Color('#ffe9c8') },
+      moonColor: { value: new THREE.Color('#ffffff') },
+      cosmosMap: { value: cosmosMap },
+      cosmos: { value: 0 },        // 0 = day sky, 1 = deep space
+      cosmosTurn: { value: 0 },    // rotates the panorama around the horizon, in turns
     },
     vertexShader: `
       varying vec3 vDir;
@@ -280,135 +447,178 @@ function makeSky() {
       }`,
     fragmentShader: `
       uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 moonDir; uniform vec3 moonColor;
+      uniform sampler2D cosmosMap; uniform float cosmos; uniform float cosmosTurn;
       varying vec3 vDir;
       void main() {
         vec3 dir = normalize(vDir);
         float h = max(dir.y, 0.0);
-        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.3, h));
-        c = mix(c, top, smoothstep(0.22, 0.85, h));
+        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.28, h));
+        c = mix(c, top, smoothstep(0.2, 0.9, h));
         float s = max(dot(dir, moonDir), 0.0);
-        c += moonColor * (smoothstep(0.9972, 0.9978, s) * 1.6 + pow(s, 40.0) * 0.3 + pow(s, 5.0) * 0.1);
+        c += moonColor * (smoothstep(0.9986, 0.999, s) * 0.5 + pow(s, 60.0) * 0.06);
+        if (cosmos > 0.0) {
+          vec2 uv = vec2((atan(dir.z, dir.x) / 6.2831853 + cosmosTurn) * 2.0, 0.5 + asin(clamp(dir.y, -1.0, 1.0)) / 3.1415927 * 1.1);
+          vec3 space = texture2D(cosmosMap, uv).rgb;
+          c = mix(c, space * 2.2, cosmos);
+        }
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), material);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), material);
   sky.frustumCulled = false;
   return sky;
 }
 
-function makeStars(rand) {
-  const positions = [];
-  for (let i = 0; i < 900; i++) {
-    const y = 0.28 + rand() * 0.72, a = rand() * Math.PI * 2, r = Math.sqrt(1 - y * y);
-    positions.push(Math.cos(a) * r * 850, y * 850, Math.sin(a) * r * 850);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  const material = new THREE.PointsMaterial({
-    color: '#ffffff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.75, depthWrite: false, fog: false,
-  });
-  return new THREE.Points(geometry, material);
-}
-
 function makeGround() {
-  const geometry = new THREE.PlaneGeometry(1400, 1400, 170, 170).toNonIndexed();
+  const size = 1400, geometry = new THREE.PlaneGeometry(size, size, 200, 200).toNonIndexed();
   geometry.rotateX(-Math.PI / 2);
-  const pos = geometry.attributes.position;
-  for (let i = 0; i < pos.count; i++) pos.setY(i, duneHeight(pos.getX(i), pos.getZ(i)));
+  const pos = geometry.attributes.position, uv = geometry.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setY(i, hillHeight(pos.getX(i), pos.getZ(i)));
+    // One grass tile every six metres.
+    uv.setXY(i, pos.getX(i) / 6, pos.getZ(i) / 6);
+  }
   const colors = new Float32Array(pos.count * 3);
-  const low = new THREE.Color('#8a6a8f'), high = new THREE.Color('#c08a86'), c = new THREE.Color();
-  const rand = mulberry(7);
-  for (let i = 0; i < pos.count; i += 3) {
-    // One colour per triangle keeps the faceted look.
-    const h = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    c.lerpColors(low, high, Math.min(1, h / 12) * 0.8 + rand() * 0.2);
-    for (let k = 0; k < 3; k++) c.toArray(colors, (i + k) * 3);
+  const meadow = new THREE.Color('#ffffff'), lush = new THREE.Color('#c9e6b0'), dry = new THREE.Color('#f0e6a8');
+  const c = new THREE.Color(), rand = mulberry(7);
+  for (let i = 0; i < pos.count; i++) {
+    // Patches of richer and drier grass. The texture is tinted by these.
+    const x = pos.getX(i), z = pos.getZ(i);
+    const patch = 0.5 + 0.5 * Math.sin(x * 0.07 + Math.sin(z * 0.05) * 2) * Math.cos(z * 0.06);
+    c.copy(meadow).lerp(patch > 0.5 ? lush : dry, Math.abs(patch - 0.5) * 1.2 + rand() * 0.08);
+    c.toArray(colors, i * 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const ground = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
+  const ground = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: loadTexture('grass'), vertexColors: true, roughness: 1 }));
   ground.receiveShadow = true;
   return ground;
 }
 
-function makeMesas(rand) {
+/** The dirt roads, laid just above the grass. */
+function makeRoads() {
   const group = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({ color: '#6b4a7a', flatShading: true, roughness: 1 });
-  for (let i = 0; i < 30; i++) {
-    const angle = Math.PI * 2 * (i + rand() * 0.6) / 30;   // all around the horizon
-    const dist = 360 + rand() * 170;
-    const w = 40 + rand() * 80, h = 26 + rand() * 60;
-    const mesa = new THREE.Mesh(new THREE.CylinderGeometry(w * (0.45 + rand() * 0.3), w, h, 5 + Math.floor(rand() * 3)), material);
-    mesa.position.set(ARENA.x + Math.cos(angle) * dist, h / 2 - 2, ARENA.z + Math.sin(angle) * dist);
-    mesa.rotation.y = rand() * Math.PI;
-    group.add(mesa);
+  const texture = loadTexture('plaster');
+  texture.repeat.set(1, 1);
+  const material = new THREE.MeshStandardMaterial({ color: '#b98d5c', map: texture, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const width = 4.4;
+  for (const road of ROADS) {
+    for (let i = 0; i < road.length - 1; i++) {
+      const [ax, az] = road[i], [bx, bz] = road[i + 1];
+      const length = Math.hypot(bx - ax, bz - az);
+      const geometry = new THREE.PlaneGeometry(width, length);
+      // Tile the dirt every four metres instead of stretching it along the road.
+      const uv = geometry.attributes.uv;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * width / 4, uv.getY(k) * length / 4);
+      const strip = new THREE.Mesh(geometry, material);
+      // Lay it flat, then turn it about the vertical so its length runs from a to b.
+      strip.rotation.order = 'YXZ';
+      strip.rotation.set(-Math.PI / 2, Math.atan2(bx - ax, bz - az), 0);
+      strip.position.set((ax + bx) / 2, 0.03, (az + bz) / 2);
+      strip.receiveShadow = true;
+      group.add(strip);
+    }
+    // A round patch at every corner hides the joints.
+    for (const [x, z] of road) {
+      const patch = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 20), material);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(x, 0.035, z);
+      patch.receiveShadow = true;
+      group.add(patch);
+    }
+  }
+  // The town square: packed earth around the statue.
+  const square = new THREE.Mesh(new THREE.CircleGeometry(11, 40), material);
+  square.geometry.attributes.uv.array.forEach((v, k, a) => { a[k] = v * 5.5; });
+  square.rotation.x = -Math.PI / 2;
+  square.position.set(0, 0.04, -15);
+  square.receiveShadow = true;
+  group.add(square);
+  return group;
+}
+
+function makeMountains(rand) {
+  const group = new THREE.Group();
+  const rock = new THREE.MeshStandardMaterial({ color: '#7f8fa8', flatShading: true, roughness: 1 });
+  const snow = new THREE.MeshStandardMaterial({ color: '#f4f8ff', flatShading: true, roughness: 1 });
+  for (let i = 0; i < 26; i++) {
+    const angle = Math.PI * 2 * (i + rand() * 0.6) / 26;
+    const dist = 420 + rand() * 170;
+    const w = 60 + rand() * 80, h = 70 + rand() * 110, sides = 5 + Math.floor(rand() * 3);
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, sides), rock);
+    peak.position.set(ARENA.x + Math.cos(angle) * dist, h / 2 - 4, ARENA.z + Math.sin(angle) * dist);
+    peak.rotation.y = rand() * Math.PI;
+    // Snow on the top third.
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 0.34, h * 0.34, sides), snow);
+    cap.position.y = h * 0.335;
+    peak.add(cap);
+    group.add(peak);
   }
   return group;
 }
 
-function makeRocks(rand) {
-  const count = 420;
-  const rocks = new THREE.InstancedMesh(
-    new THREE.DodecahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: '#7a6285', flatShading: true, roughness: 1 }),
-    count,
-  );
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  for (let i = 0; i < count; i++) {
-    const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * (ARENA.radius + 60);
-    const size = 0.08 + rand() * rand() * 0.5;
-    p.set(ARENA.x + Math.cos(a) * d, 0, ARENA.z + Math.sin(a) * d);
-    p.y = duneHeight(p.x, p.z) + size * 0.3;
-    e.set(rand() * 3, rand() * 3, rand() * 3);
-    s.set(size * (0.7 + rand()), size * (0.5 + rand() * 0.5), size * (0.7 + rand()));
-    rocks.setMatrixAt(i, m.compose(p, q.setFromEuler(e), s));
-  }
-  rocks.receiveShadow = true;
-  return rocks;
-}
-
-function makeCrystals(rand) {
+/** Tufts of grass, flowers and stones scattered over the fields. They are scenery only. */
+function makePlants(rand) {
   const group = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({
-    color: '#5eead4', emissive: '#2ec4b6', emissiveIntensity: 1.4, flatShading: true, roughness: 0.3,
-  });
-  const geometry = new THREE.ConeGeometry(0.22, 1, 5);
-  const spots = [[-12, -8], [9, -9], [-2.5, -24], [15, -40], [-17, -27], [-9, -52], [22, -55], [31, -18],
-    [-40, -60], [30, -100], [-20, -112], [70, -62], [-70, -40], [18, 30], [-14, 40], [48, 12], [-48, 6], [0, -75]];
-  for (const [x, z] of spots) {
-    const shards = 3 + Math.floor(rand() * 3);
-    for (let i = 0; i < shards; i++) {
-      const shard = new THREE.Mesh(geometry, material);
-      const h = 0.5 + rand() * 1.1;
-      shard.scale.set(0.7 + rand() * 0.8, h, 0.7 + rand() * 0.8);
-      shard.position.set(x + (rand() - 0.5) * 0.9, h * 0.42, z + (rand() - 0.5) * 0.9);
-      shard.rotation.set((rand() - 0.5) * 0.7, rand() * 3, (rand() - 0.5) * 0.7);
-      group.add(shard);
+  const scatter = (mesh, count, place) => {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
+    let n = 0;
+    for (let tries = 0; tries < count * 4 && n < count; tries++) {
+      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * (ARENA.radius + 40);
+      p.set(ARENA.x + Math.cos(a) * d, 0, ARENA.z + Math.sin(a) * d);
+      if (roadDistance(p.x, p.z) < 2.6 || FOOTPRINTS.some(([fx, fz, fr]) => Math.hypot(p.x - fx, p.z - fz) < fr * 0.55)) continue;
+      p.y = hillHeight(p.x, p.z);
+      place(p, e, s, c);
+      mesh.setMatrixAt(n, m.compose(p, q.setFromEuler(e), s));
+      mesh.setColorAt(n, c);
+      n++;
     }
-  }
+    mesh.count = n;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+
+  const greens = ['#4f9a45', '#63b052', '#3f8a3f', '#7cc05a'];
+  scatter(new THREE.InstancedMesh(new THREE.ConeGeometry(0.1, 0.34, 4), new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 }), 3000), 3000, (p, e, s, c) => {
+    p.y += 0.13; e.set((rand() - 0.5) * 0.5, rand() * 3, (rand() - 0.5) * 0.5);
+    s.set(0.7 + rand() * 0.9, 0.7 + rand() * 1.1, 0.7 + rand() * 0.9);
+    c.set(greens[Math.floor(rand() * greens.length)]);
+  });
+  const petals = ['#ffffff', '#ffe066', '#ff8fb1', '#b28dff', '#ff7a5c'];
+  scatter(new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8 }), 420), 420, (p, e, s, c) => {
+    p.y += 0.28 + rand() * 0.12; e.set(rand() * 3, rand() * 3, 0);
+    s.setScalar(0.8 + rand() * 0.8);
+    c.set(petals[Math.floor(rand() * petals.length)]);
+  });
+  scatter(new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 }), 150), 150, (p, e, s, c) => {
+    const size = 0.1 + rand() * rand() * 0.55;
+    p.y += size * 0.3; e.set(rand() * 3, rand() * 3, rand() * 3);
+    s.set(size * (0.7 + rand()), size * (0.5 + rand() * 0.5), size * (0.7 + rand()));
+    c.set(rand() < 0.5 ? '#9a9aa6' : '#b9b6ae');
+  });
   return group;
 }
 
 function makeClouds(rand) {
   const group = new THREE.Group();
   // Opaque and unlit, so overlapping puffs merge into one flat shape.
-  const material = new THREE.MeshBasicMaterial({ color: '#c98a9a', fog: false });
-  const geometry = new THREE.SphereGeometry(1, 7, 5);
-  for (let i = 0; i < 16; i++) {
+  const material = new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false });
+  const geometry = new THREE.SphereGeometry(1, 8, 6);
+  for (let i = 0; i < 18; i++) {
     const cloud = new THREE.Group();
-    const puffs = 3 + Math.floor(rand() * 3);
+    const puffs = 3 + Math.floor(rand() * 4);
     for (let k = 0; k < puffs; k++) {
       const puff = new THREE.Mesh(geometry, material);
-      puff.scale.set(40 + rand() * 50, 3.5 + rand() * 4, 16 + rand() * 20);
-      puff.position.set((k - puffs / 2) * 38, rand() * 5, rand() * 14);
+      puff.scale.set(30 + rand() * 36, 9 + rand() * 9, 20 + rand() * 20);
+      puff.position.set((k - puffs / 2) * 30, rand() * 6, rand() * 14);
       cloud.add(puff);
     }
     const a = Math.PI * 2 * rand();
-    cloud.position.set(Math.cos(a) * 560, 110 + rand() * 130, Math.sin(a) * 560);
+    cloud.position.set(Math.cos(a) * 560, 150 + rand() * 140, Math.sin(a) * 560);
     cloud.lookAt(0, cloud.position.y, 0);
-    cloud.userData.speed = 0.6 + rand() * 0.8;
+    cloud.userData.speed = 0.8 + rand() * 1.2;
     group.add(cloud);
   }
   return group;
@@ -416,34 +626,49 @@ function makeClouds(rand) {
 
 export function createEnvironment(scene) {
   const rand = mulberry(42);
-  scene.fog = new THREE.Fog(HORIZON.clone().lerp(new THREE.Color('#8a5aa0'), 0.35), 80, 620);
+  const dayFog = HORIZON.clone().lerp(new THREE.Color('#a9c8ee'), 0.5), spaceFog = new THREE.Color('#0a0518');
+  scene.fog = new THREE.Fog(dayFog.clone(), 110, 760);
 
-  const sky = makeSky(), stars = makeStars(rand);
-  scene.add(sky, stars, makeGround(), makeMesas(rand), makeRocks(rand), makeCrystals(rand));
+  const sky = makeSky();
   const clouds = makeClouds(rand);
-  scene.add(clouds);
+  scene.add(sky, makeGround(), makeRoads(), makeMountains(rand), makePlants(rand), clouds);
 
-  scene.add(new THREE.HemisphereLight('#a99cf5', '#8a5a70', 1.25));
-  const sun = new THREE.DirectionalLight('#ffcf9a', 3.6);
+  const dayAmbient = new THREE.Color('#d6e6ff'), spaceAmbient = new THREE.Color('#b080ff');
+  const ambient = new THREE.HemisphereLight(dayAmbient.clone(), '#7f9a66', 1.55);
+  const sun = new THREE.DirectionalLight('#fff1d8', 3.3);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 10, far: 320 });
+  Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 10, far: 340 });
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.06;
-  scene.add(sun, sun.target);
+  scene.add(ambient, sun, sun.target);
 
   return {
+    /**
+     * Blend the world toward deep space: the sky becomes the galaxy panorama and the land falls into shadow.
+     * @param {number} amount 0 = daylight, 1 = deep space
+     * @param {number} [bearing] compass angle (atan2(z, x)) at which the big galaxy should appear
+     */
+    setCosmos(amount, bearing) {
+      sky.material.uniforms.cosmos.value = amount;
+      // The panorama is mirrored twice around the sky, so each turn of it spans half the horizon.
+      if (bearing !== undefined) sky.material.uniforms.cosmosTurn.value = GALAXY_U / 2 - bearing / (Math.PI * 2);
+      scene.fog.color.lerpColors(dayFog, spaceFog, amount);
+      ambient.color.lerpColors(dayAmbient, spaceAmbient, amount);
+      ambient.intensity = 1.55 - 1.1 * amount;
+      sun.intensity = 3.3 * (1 - 0.94 * amount);
+      clouds.visible = amount < 0.3;
+    },
     /** @param {THREE.Vector3} eye where the player is looking from */
     update(dt, eye) {
       for (const cloud of clouds.children) cloud.position.x += cloud.userData.speed * dt;
       // The sky is infinitely far away: keep it centred on the viewer.
       sky.position.copy(eye);
-      stars.position.copy(eye);
       // Shadows are only drawn around the player. Moving the light in whole
       // steps stops shadow edges from shimmering as the player walks.
       const step = 4;
       sun.target.position.set(Math.round(eye.x / step) * step, 0, Math.round(eye.z / step) * step);
-      sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 150);
+      sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 170);
     },
   };
 }

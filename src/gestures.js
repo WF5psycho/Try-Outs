@@ -6,7 +6,9 @@
 //   point    index out, the rest folded
 //   victory  index and middle out
 //   horns    index and pinky out
+//   three    index, middle and ring out, pinky folded
 //   open     all four fingers out
+//   pinky    only the pinky out
 //   thumb    fingers folded, thumb sticking out (thumbs-up)
 //   fist     everything folded
 //   other    anything in between
@@ -93,7 +95,9 @@ export class GestureReader {
     else if (index && !middle && !ring && pinky && pinkyRatio > PINKY_CLEAR) pose = 'horns';
     else if (index && !middle && !ring) pose = 'point';
     else if (index && middle && !ring && !pinky) pose = 'victory';
+    else if (index && middle && ring && !pinky) pose = 'three';
     else if (index && middle && ring && pinky) pose = 'open';
+    else if (!index && !middle && !ring && pinky && pinkyRatio > PINKY_CLEAR) pose = 'pinky';
     else if (folded && this.thumbOut) pose = 'thumb';
     else if (folded && indexReach < 0.6) pose = 'fist';
 

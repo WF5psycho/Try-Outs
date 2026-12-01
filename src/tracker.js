@@ -3,6 +3,7 @@
 
 const WASM_PATH = new URL('../vendor/mediapipe/wasm', import.meta.url).href;
 const MODEL_PATH = new URL('../vendor/mediapipe/hand_landmarker.task', import.meta.url).href;
+const FACE_MODEL_PATH = new URL('../vendor/mediapipe/face_landmarker.task', import.meta.url).href;
 
 export class HandTracker {
   constructor(video) {
@@ -11,6 +12,9 @@ export class HandTracker {
     this.lastVideoTime = -1;
     this.lastResult = [];
     this.delegate = null;
+    this.faceLandmarker = null;
+    this.lastFace = null;
+    this.faceFrame = 0;
   }
 
   get aspect() {
@@ -31,7 +35,7 @@ export class HandTracker {
     await this.video.play();
 
     onStatus('Loading hand tracking…');
-    const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+    const { FilesetResolver, HandLandmarker, FaceLandmarker } = await import('@mediapipe/tasks-vision');
     const fileset = await FilesetResolver.forVisionTasks(WASM_PATH);
     const options = (delegate) => ({
       baseOptions: { modelAssetPath: MODEL_PATH, delegate },
@@ -49,6 +53,34 @@ export class HandTracker {
       this.landmarker = await HandLandmarker.createFromOptions(fileset, options('CPU'));
       this.delegate = 'CPU';
     }
+
+    // Face tracking steers the view. The game works without it, so a failure here is not fatal.
+    onStatus('Loading head tracking…');
+    try {
+      this.faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: FACE_MODEL_PATH, delegate: this.delegate },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+      });
+    } catch (error) {
+      console.warn('Head tracking unavailable; the view will not follow your gaze.', error);
+    }
+  }
+
+  /**
+   * Face landmarks for the current camera frame, or null when no face is visible.
+   * Runs on every second camera frame: a head moves slowly compared with a hand.
+   */
+  detectFace(nowMs) {
+    if (!this.faceLandmarker || this.video.readyState < 2) return null;
+    if (this.video.currentTime !== this.lastFaceTime) {
+      this.lastFaceTime = this.video.currentTime;
+      if (this.faceFrame++ % 2 === 0) {
+        const faces = this.faceLandmarker.detectForVideo(this.video, nowMs).faceLandmarks;
+        this.lastFace = faces && faces.length ? faces[0] : null;
+      }
+    }
+    return this.lastFace;
   }
 
   /**
@@ -71,5 +103,8 @@ export class HandTracker {
     this.landmarker?.close();
     this.landmarker = null;
     this.lastResult = [];
+    this.faceLandmarker?.close();
+    this.faceLandmarker = null;
+    this.lastFace = null;
   }
 }

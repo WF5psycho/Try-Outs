@@ -52,6 +52,8 @@ test('victory, horns and thumbs-up', () => {
   const thumbsUp = hand({ curl: [1, 1, 1, 1] });
   thumbsUp[4] = { x: 0.4, y: 0.42, z: 0 };            // thumb raised well clear of the folded fingers
   assert.equal(new GestureReader().read(thumbsUp, ASPECT).pose, 'thumb');
+  assert.equal(new GestureReader().read(hand({ curl: [0, 0, 0, 1] }), ASPECT).pose, 'three');
+  assert.equal(new GestureReader().read(hand({ curl: [1, 1, 1, 0], thumbTo: 8 }), ASPECT).pose, 'pinky');
   // A half-raised pinky while pointing is still pointing.
   assert.equal(new GestureReader().read(hand({ curl: [0, 1, 1, 0.75] }), ASPECT).pose, 'point');
 });

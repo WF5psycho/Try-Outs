@@ -1,8 +1,10 @@
 // Pure geometry helpers: convex solids as triangle soup, and plane slicing.
 // No rendering or physics imports, so this file can be tested on its own.
 //
-// A solid is { pos: Float32Array, col: Float32Array } with 9 floats per
+// A solid is { pos: Float32Array, col: Float32Array, kind } with 9 floats per
 // triangle in each array. Triangles wind counter-clockwise seen from outside.
+// `kind` names the material it is made of ('stone', 'wood', ...) and is taken
+// from a `kind` property on the colour it was built with, when there is one.
 
 const EPS = 1e-5;
 
@@ -39,7 +41,7 @@ export function makeSolid(faces, color) {
   for (let i = 0; i < col.length; i += 3) {
     col[i] = color[0]; col[i + 1] = color[1]; col[i + 2] = color[2];
   }
-  return { pos: new Float32Array(pos), col };
+  return { pos: new Float32Array(pos), col, kind: color.kind || 'plain' };
 }
 
 function pushTri(out, a, b, c) {
@@ -224,8 +226,8 @@ export function slice(solid, nx, ny, nz, d, capColor, minVolume = 1e-4) {
   appendCap(aPos, aCol, capAbove, capColor);
   appendCap(bPos, bCol, capBelow, capColor);
 
-  const above = { pos: new Float32Array(aPos), col: new Float32Array(aCol) };
-  const below = { pos: new Float32Array(bPos), col: new Float32Array(bCol) };
+  const above = { pos: new Float32Array(aPos), col: new Float32Array(aCol), kind: solid.kind };
+  const below = { pos: new Float32Array(bPos), col: new Float32Array(bCol), kind: solid.kind };
   if (volume(above.pos) < minVolume || volume(below.pos) < minVolume) return null;
   return { above, below, capAbove: new Float32Array(capAbove), capBelow: new Float32Array(capBelow) };
 }

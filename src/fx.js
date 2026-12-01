@@ -175,6 +175,7 @@ export class Overlay {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.flashes = [];
+    this.lines = null;
     this.time = 0;
     this.resize();
   }
@@ -185,6 +186,14 @@ export class Overlay {
     this.canvas.width = Math.round(this.width * dpr);
     this.canvas.height = Math.round(this.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /**
+   * Speed lines racing toward a point on screen, as in an anime impact frame.
+   * @param {boolean} dark black lines (over a bright frame) or white lines (over a dark one)
+   */
+  burstLines(x, y, seconds, dark) {
+    this.lines = { x, y, life: seconds, span: seconds, dark };
   }
 
   /** Bright streak left behind when a cut is released. */
@@ -202,13 +211,44 @@ export class Overlay {
    * @param {number} view.mend 0..1 progress of the restore gesture
    * @param {number|null} view.charge ember charge 0..1 while one is held, else null
    * @param {boolean} view.lifting the lift field is up
-   * @param {'sunder'|'ember'|'lift'|'storm'} view.aim which cursor to show when idle
+   * @param {string} view.aim which spell's cursor to show when idle
+   * @param {number} view.stasis fraction of a stasis left, 0 when time is running
    */
   draw(view, dt) {
     const ctx = this.ctx;
     this.time += dt;
     ctx.clearRect(0, 0, this.width, this.height);
     ctx.lineCap = 'round';
+
+    if (this.lines) {
+      const l = this.lines;
+      l.life -= dt;
+      if (l.life <= 0) {
+        this.lines = null;
+      } else {
+        // Thin wedges from beyond the screen edge toward the impact, redrawn at random every frame so they flicker.
+        const reach = Math.hypot(this.width, this.height), fade = l.life / l.span;
+        ctx.fillStyle = l.dark ? `rgba(0, 0, 0, ${0.85 * fade})` : `rgba(255, 255, 255, ${0.9 * fade})`;
+        ctx.beginPath();
+        for (let i = 0; i < 54; i++) {
+          const a = Math.random() * Math.PI * 2, w = 0.004 + Math.random() * 0.022;
+          const inner = reach * (0.16 + Math.random() * 0.4);
+          ctx.moveTo(l.x + Math.cos(a) * inner, l.y + Math.sin(a) * inner);
+          ctx.lineTo(l.x + Math.cos(a - w) * reach, l.y + Math.sin(a - w) * reach);
+          ctx.lineTo(l.x + Math.cos(a + w) * reach, l.y + Math.sin(a + w) * reach);
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+    }
+    if (view.stasis > 0) {
+      // Stasis: a cold tint and a ring at the top that drains as time runs out.
+      ctx.fillStyle = 'rgba(120, 170, 255, 0.1)';
+      ctx.fillRect(0, 0, this.width, this.height);
+      ctx.strokeStyle = 'rgba(200, 225, 255, 0.9)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(this.width / 2, 74, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * view.stasis); ctx.stroke();
+    }
 
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
@@ -250,7 +290,7 @@ export class Overlay {
       ctx.strokeStyle = 'rgba(190, 250, 240, 0.7)';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(view.x, view.y, 9, 0, Math.PI * 2); ctx.stroke();
-      if (view.aim === 'storm') {
+      if (view.aim === 'storm' || view.aim === 'meteor' || view.aim === 'tempest' || view.aim === 'lance') {
         // Storm: a crosshair, since the strike lands exactly here.
         ctx.beginPath();
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {

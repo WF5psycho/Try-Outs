@@ -50,6 +50,27 @@ export class HandRoles {
   }
 }
 
+// Poses that become a two-hand spell when both hands hold them side by side.
+const PAIRED_POSES = new Set(['open', 'point', 'victory', 'horns']);
+const TOGETHER = 3.2;         // hands count as "together" within this many palm lengths of each other
+
+/**
+ * The pose the spellbook should see, given both hands' readings.
+ * Two hands held close together in the same pose make a paired pose
+ * ('both-open', 'both-point', ...). Hands apart never pair, so a steering
+ * hand resting in view does not turn single-hand spells into two-hand ones.
+ * @param {object} caster gesture reading of the casting hand
+ * @param {object|null} mover gesture reading of the other hand
+ * @param {number} aspect camera image width / height
+ * @returns {{ pose: string, paired: boolean }}
+ */
+export function combinedPose(caster, mover, aspect) {
+  if (!mover || caster.pose !== mover.pose || !PAIRED_POSES.has(caster.pose)) return { pose: caster.pose, paired: false };
+  const gap = Math.hypot((caster.centre.x - mover.centre.x) * aspect, caster.centre.y - mover.centre.y);
+  if (gap > TOGETHER * Math.max(caster.palm, mover.palm)) return { pose: caster.pose, paired: false };
+  return { pose: 'both-' + caster.pose, paired: true };
+}
+
 const STICK_RANGE = 0.11;     // hand travel (image fractions) for full deflection
 const DEAD_ZONE = 0.22;       // fraction of the range that counts as centred
 const RELEASE_AFTER = 0.25;   // seconds the fist may flicker open before the stick lets go

@@ -1,5 +1,8 @@
-// Synthesised sound effects. No audio files: everything is built from
-// oscillators and filtered noise with the Web Audio API.
+// Sound. Big moments use recorded effects from assets/sfx; everything else,
+// and every effect whose file has not loaded, is synthesised from oscillators
+// and filtered noise with the Web Audio API.
+
+const SAMPLES = ['boom', 'thunder', 'slash', 'singularity', 'universe', 'meteor', 'beam', 'stasis', 'rapture', 'crash', 'lift', 'mend'];
 
 export class Sfx {
   constructor() {
@@ -9,6 +12,58 @@ export class Sfx {
     this.chargeHum = null;
     this.liftHum = null;
     this.lastThud = 0;
+    this.lastCrash = 0;
+    this.samples = {};           // name -> decoded AudioBuffer
+    this.loops = {};             // name -> { source, amp } while playing
+  }
+
+  /** Fetch and decode the recorded effects. Missing files are skipped: the synth covers for them. */
+  async loadSamples() {
+    await Promise.all(SAMPLES.map(async (name) => {
+      try {
+        const response = await fetch(new URL(`../assets/sfx/${name}.mp3`, import.meta.url));
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        this.samples[name] = await this.ctx.decodeAudioData(await response.arrayBuffer());
+      } catch (error) {
+        console.warn(`Sound "${name}" not loaded; using the synthesised version.`, error);
+      }
+    }));
+  }
+
+  /**
+   * Play a recorded effect once.
+   * @returns {boolean} false when it is not loaded, so the caller can fall back to the synth
+   */
+  play(name, gain = 1, rate = 1) {
+    if (!this.ctx || !this.samples[name]) return false;
+    const source = this.ctx.createBufferSource(), amp = this.ctx.createGain();
+    source.buffer = this.samples[name];
+    source.playbackRate.value = rate;
+    amp.gain.value = gain;
+    source.connect(amp).connect(this.master);
+    source.start();
+    return true;
+  }
+
+  /** Start or stop a recorded effect playing in a loop. */
+  loop(name, on, gain = 1) {
+    if (!this.ctx) return false;
+    const playing = this.loops[name];
+    if (on && !playing && this.samples[name]) {
+      const source = this.ctx.createBufferSource(), amp = this.ctx.createGain();
+      source.buffer = this.samples[name];
+      source.loop = true;
+      amp.gain.value = 0.0001;
+      amp.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.08);
+      source.connect(amp).connect(this.master);
+      source.start();
+      this.loops[name] = { source, amp };
+    } else if (!on && playing) {
+      playing.amp.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.1);
+      playing.source.stop(this.ctx.currentTime + 0.6);
+      delete this.loops[name];
+    }
+    return Boolean(this.samples[name]);
   }
 
   /** Must be called from a user gesture (browsers block audio before one). */
@@ -25,6 +80,7 @@ export class Sfx {
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < size; i++) data[i] = Math.random() * 2 - 1;
     this.startWind();
+    this.loadSamples();
   }
 
   setMuted(muted) {
@@ -105,6 +161,10 @@ export class Sfx {
   }
 
   slash(hit) {
+    if (hit && this.play('slash', 0.8)) {
+      this.tone('sine', 150, 38, 0.6, 0.45);
+      return;
+    }
     this.burst('bandpass', 5200, 700, 0.3, hit ? 0.5 : 0.25, 1.4);
     this.tone('triangle', 2400, 320, 0.26, hit ? 0.14 : 0.06);
     if (hit) {
@@ -120,6 +180,10 @@ export class Sfx {
   thud(strength) {
     if (!this.ctx || this.ctx.currentTime - this.lastThud < 0.07) return;
     this.lastThud = this.ctx.currentTime;
+    // A really heavy landing gets the recorded collapse, at most once a second.
+    if (strength > 0.55 && this.ctx.currentTime - this.lastCrash > 1 && this.play('crash', 0.35 + strength * 0.4, 0.9 + Math.random() * 0.2)) {
+      this.lastCrash = this.ctx.currentTime;
+    }
     this.tone('sine', 95 + Math.random() * 40, 34, 0.32, 0.12 + 0.4 * strength);
     this.burst('lowpass', 520, 70, 0.28, 0.08 + 0.25 * strength);
   }
@@ -156,6 +220,10 @@ export class Sfx {
   /** @param {number} power 0..1 @param {number} nearness 0..1, 1 = right next to the player */
   boom(power, nearness) {
     const gain = (0.35 + 0.5 * power) * (0.25 + 0.75 * nearness);
+    if (this.play('boom', gain * 1.3, 1.15 - power * 0.3)) {
+      this.tone('sine', 110, 28, 0.8, gain * 0.6);
+      return;
+    }
     this.tone('sine', 120, 28, 0.9, gain);
     this.burst('lowpass', 1800, 60, 0.9, gain * 0.9);
     this.burst('bandpass', 3000, 400, 0.25, gain * 0.4, 0.7);
@@ -163,6 +231,7 @@ export class Sfx {
 
   thunder(nearness) {
     const gain = 0.3 + 0.6 * nearness;
+    if (this.play('thunder', gain, 0.9 + Math.random() * 0.25)) return;
     this.burst('highpass', 2500, 6000, 0.12, gain * 0.7);           // the crack
     this.burst('lowpass', 700, 50, 1.6, gain);                       // the roll
     this.tone('sine', 90, 30, 1.2, gain * 0.7);
@@ -171,6 +240,7 @@ export class Sfx {
   /** Shimmer while stones are held in the air. */
   lifting(on) {
     if (!this.ctx) return;
+    if (this.samples.lift) { this.loop('lift', on, 0.5); return; }
     if (on && !this.liftHum) {
       const a = this.ctx.createOscillator(), b = this.ctx.createOscillator(), amp = this.ctx.createGain();
       a.type = b.type = 'sine';
@@ -189,6 +259,7 @@ export class Sfx {
   }
 
   mend() {
+    if (this.play('mend', 0.7)) return;
     [392, 523, 659, 784, 1047].forEach((f, i) => this.tone('sine', f, f * 1.01, 0.5, 0.1, i * 0.09));
   }
 }

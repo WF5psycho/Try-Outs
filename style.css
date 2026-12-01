@@ -38,40 +38,145 @@ html, body {
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #hud button { pointer-events: auto; }
 
+/* The action bar: spells along the bottom, each with its key. */
 #spells {
+  position: absolute;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: min(760px, calc(100vw - 2 * clamp(130px, 22vw, 270px)));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+}
+.spell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 50px;
+  height: 54px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: rgba(10, 8, 26, 0.55);
+  backdrop-filter: none;
+  font-size: 10px;
+  opacity: 0.72;
+  transition: opacity 0.2s, border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+.spell .key {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.7;
+}
+.spell svg { width: 24px; height: 24px; flex: none; }
+.spell .sign { font-size: 12px; line-height: 1; opacity: 0.95; letter-spacing: -0.12em; }
+/* Names would not fit eleven across: the prompt above the bar names the spell in play. */
+.spell .name { display: none; }
+body[data-mode="pointer"] .spell .name { display: inline; letter-spacing: 0; }
+.spell.active { opacity: 1; border-color: var(--amber); box-shadow: 0 0 18px rgba(255, 179, 71, 0.45); transform: translateY(-3px); }
+.spell.broke { filter: grayscale(1); opacity: 0.35; }
+.spell[data-spell="lift"].active, .spell[data-spell="mend"].active, .spell[data-spell="rapture"].active { border-color: var(--teal); box-shadow: 0 0 18px rgba(94, 234, 212, 0.4); }
+.spell[data-spell="storm"].active, .spell[data-spell="tempest"].active, .spell[data-spell="stasis"].active { border-color: #bcdcff; box-shadow: 0 0 18px rgba(188, 220, 255, 0.45); }
+.spell[data-spell="singularity"].active { border-color: #a56bff; box-shadow: 0 0 20px rgba(165, 107, 255, 0.55); }
+/* With hands the gesture casts the spell, so the sign is the useful label. With the pointer it is not. */
+body[data-mode="pointer"] .spell .sign, body[data-mode="pointer"] .hand-only { display: none; }
+
+/* The unit frame: level, mana and experience. */
+#unit {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));
   left: max(14px, env(safe-area-inset-left));
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: calc(100vw - 170px);
-}
-.spell {
-  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 10px 6px 7px;
-  font-size: 13px;
-  letter-spacing: 0.04em;
-  opacity: 0.6;
-  transition: opacity 0.2s, border-color 0.2s, box-shadow 0.2s;
+  gap: 10px;
+  padding: 8px 14px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px 18px 18px 999px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
 }
-.spell svg { width: 24px; height: 24px; flex: none; }
-.spell .sign { font-size: 15px; opacity: 0.85; }
-.spell.active { opacity: 1; border-color: var(--amber); box-shadow: 0 0 18px rgba(255, 179, 71, 0.35); }
-.spell[data-spell="lift"].active, .spell[data-spell="mend"].active { border-color: var(--teal); box-shadow: 0 0 18px rgba(94, 234, 212, 0.4); }
-.spell[data-spell="storm"].active { border-color: #bcdcff; box-shadow: 0 0 18px rgba(188, 220, 255, 0.45); }
-/* With hands the gesture casts the spell, so the sign is the useful label. With the pointer, the name is. */
-body[data-mode="pointer"] .spell .sign { display: none; }
+#level {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 2px solid var(--amber);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #5a3fa8, #1c1340);
+  font-size: 19px;
+  font-weight: 800;
+}
+#unit .bars { width: clamp(120px, 17vw, 190px); }
+#unit .who { margin-bottom: 4px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
+.bar { position: relative; height: 14px; border-radius: 7px; background: rgba(0, 0, 0, 0.5); overflow: hidden; }
+.bar.xp { height: 5px; margin-top: 4px; }
+#mana-fill { height: 100%; width: 100%; background: linear-gradient(#6fb6ff, #2f6fd0); transition: width 0.12s linear; }
+#xp-fill { height: 100%; width: 0; background: var(--amber); transition: width 0.3s; }
+#mana-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000; }
 
-#tools {
+#minimap {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));
   right: max(14px, env(safe-area-inset-right));
-  display: flex;
-  gap: 8px;
+  width: clamp(96px, 13vw, 140px);
+  aspect-ratio: 1;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  background: rgba(20, 30, 20, 0.6);
 }
+
+/* Zone name, shown for a moment on arrival. */
+#zone {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  animation: zone 4.5s ease forwards;
+  pointer-events: none;
+}
+#zone span { display: block; font-family: Georgia, "Times New Roman", serif; font-size: clamp(30px, 5.5vw, 56px); letter-spacing: 0.06em; color: #ffe9b0; }
+#zone small { font-size: clamp(13px, 1.8vw, 18px); letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.85; }
+@keyframes zone { 0% { opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+#toast {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(20, 10, 10, 0.7);
+  font-size: clamp(14px, 2vw, 18px);
+  font-weight: 700;
+  color: #ffd0c8;
+  pointer-events: none;
+}
+#toast.good { background: rgba(40, 28, 6, 0.75); color: #ffe9b0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(20px, 3.4vw, 34px); }
+
+#tools {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + clamp(96px, 13vw, 140px) + 10px);
+  right: max(14px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+#tools button { padding: 7px 11px; font-size: 12px; }
 button {
   font: inherit;
   color: var(--ink);
@@ -90,7 +195,7 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 #prompt {
   position: absolute;
   left: 50%;
-  bottom: max(26px, env(safe-area-inset-bottom));
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 84px);
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -156,8 +261,8 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   overflow: auto;
 }
 .card {
-  width: min(520px, 100%);
-  padding: 26px 26px 22px;
+  width: min(720px, 100%);
+  padding: 22px 24px 20px;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: rgba(22, 17, 46, 0.78);
@@ -178,18 +283,21 @@ h1 {
 }
 .tagline { margin: 4px 0 16px; opacity: 0.8; }
 .how {
-  width: 100%;
-  margin: 0 0 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+  margin: 0 0 14px;
   padding: 8px 12px;
   border-radius: 14px;
-  border-spacing: 0 6px;
   background: rgba(255, 255, 255, 0.05);
   text-align: left;
-  line-height: 1.4;
-  font-size: 14px;
+  line-height: 1.35;
+  font-size: 13px;
 }
+.how table { width: 100%; border-spacing: 0 5px; align-self: start; }
+.how th { padding-top: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; text-align: left; }
 .how td { vertical-align: top; }
-.how td:first-child { width: 5.2em; padding-right: 8px; white-space: nowrap; font-size: 16px; }
+.how td:first-child { width: 5.6em; padding-right: 6px; white-space: nowrap; }
 .how b { color: var(--amber); }
 #status { min-height: 1.4em; margin: 0 0 12px; font-size: 14px; color: var(--teal); }
 #status.error { color: #ffb4a8; }
@@ -198,15 +306,16 @@ h1 {
 button.primary { background: var(--amber); border-color: var(--amber); color: #2a1a05; font-weight: 700; }
 .fine { margin: 16px 0 0; font-size: 12px; opacity: 0.6; }
 
-/* On narrower screens the prompt would run into the camera preview and the stick: lift it above them. */
-@media (max-width: 1100px) {
-  #prompt { bottom: calc(max(18px, env(safe-area-inset-bottom)) + clamp(92px, 13vw, 128px) + 12px); }
-  body[data-mode="hand"] #prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + clamp(120px, 21vw, 250px) * 0.8 + 12px); }
+/* Narrow screens: the action bar wraps to two rows above the camera preview and the stick. */
+@media (max-width: 900px) {
+  #spells { max-width: calc(100vw - 20px); bottom: calc(max(14px, env(safe-area-inset-bottom)) + clamp(92px, 21vw, 190px) + 10px); }
+  .spell { min-width: 42px; height: 46px; }
+  .spell svg { width: 20px; height: 20px; }
+  #prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + clamp(92px, 21vw, 190px) + 132px); }
+  #tools button { padding: 5px 8px; font-size: 10px; }
 }
-
-@media (max-width: 560px) {
-  .spell .name { display: none; }
-  body[data-mode="pointer"] .spell .sign { display: none; }
-  .spell { padding: 7px; }
-  #spells { max-width: calc(100vw - 150px); }
+@media (max-width: 620px) {
+  .how { grid-template-columns: 1fr; }
+  #unit .bars { width: 110px; }
+  body[data-mode="pointer"] .spell .name { display: none; }
 }

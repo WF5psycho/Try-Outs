@@ -8,6 +8,57 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { slice, straddles, volume, centroid, uniquePoints } from './geom.js';
 import { monumentParts, PALETTE } from './world.js';
 
+// Surface textures by material kind: [file, tiles per metre]. 'plain' parts (leaves, cloth, straw) are untextured.
+const TEXTURES = { stone: ['stone', 0.22], plaster: ['plaster', 0.2], wood: ['wood', 0.45], roof: ['roof', 0.3] };
+
+/**
+ * A material for stone pieces: flat colour from the vertices, with a tiling
+ * texture projected onto each face from the nearest axis ("triplanar"), in the
+ * piece's own space so the pattern stays put on a piece as it tumbles. The
+ * texture only adds detail: it is divided by its own average colour, so the
+ * vertex colour still decides what colour the part is.
+ */
+function texturedMaterial(file, scale) {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  const uniforms = { detailMap: { value: null }, detailScale: { value: scale }, detailAverage: { value: new THREE.Color(0.5, 0.5, 0.5) } };
+  new THREE.TextureLoader().load(new URL(`../assets/tex/${file}.jpg`, import.meta.url).href, (texture) => {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
+    texture.anisotropy = 4;
+    // Average colour, measured from a tiny copy of the image.
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 8;
+    const ctx = probe.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(texture.image, 0, 0, 8, 8);
+    const px = ctx.getImageData(0, 0, 8, 8).data, sum = new THREE.Color(0, 0, 0), c = new THREE.Color();
+    for (let i = 0; i < px.length; i += 4) sum.add(c.setRGB(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, THREE.SRGBColorSpace));
+    uniforms.detailAverage.value.copy(sum.multiplyScalar(4 / px.length));
+    uniforms.detailMap.value = texture;
+    material.needsUpdate = true;
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPosition;\nvarying vec3 vLocalNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocalPosition = position;\nvLocalNormal = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D detailMap; uniform float detailScale; uniform vec3 detailAverage;
+        varying vec3 vLocalPosition; varying vec3 vLocalNormal;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 weight = pow(abs(normalize(vLocalNormal)), vec3(8.0));
+        weight /= weight.x + weight.y + weight.z;
+        vec3 p = vLocalPosition * detailScale;
+        vec3 detail = texture2D(detailMap, p.zy).rgb * weight.x + texture2D(detailMap, p.xz).rgb * weight.y + texture2D(detailMap, p.xy).rgb * weight.z;
+        diffuseColor.rgb *= detail / detailAverage;`);
+  };
+  // Until the texture arrives the shader would sample nothing (black): keep one build per state.
+  material.customProgramCacheKey = () => file + (uniforms.detailMap.value ? '-textured' : '-plain');
+  const compile = material.onBeforeCompile;
+  material.onBeforeCompile = (shader) => { if (uniforms.detailMap.value) compile(shader); };
+  return material;
+}
+
 const STEP = 1 / 60;
 const MAX_RANGE = 140;          // metres a cut reaches
 const MAX_LOOSE = 260;          // loose pieces kept before the smallest are cleared
@@ -35,7 +86,11 @@ export class Pieces {
     this.impacts = [];           // filled each update: { x, y, z, strength }
     this.byCollider = new Map(); // physics collider handle -> piece, for ray casts
     this.held = new Set();       // loose pieces carried by the lift field
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92 });
+    this.pulled = new Set();     // loose pieces caught by a singularity
+    this.floating = new Set();   // loose pieces falling upward in a rapture
+    this.materials = { plain: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92 }) };
+    for (const [kind, [file, scale]] of Object.entries(TEXTURES)) this.materials[kind] = texturedMaterial(file, scale);
+    this.freed = 0;              // how many standing pieces have been knocked loose, ever
 
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0));
     this.world.createCollider(RAPIER.ColliderDesc.cuboid(900, 1, 900).setFriction(0.9), ground);
@@ -48,6 +103,8 @@ export class Pieces {
   /** Remove everything and raise the monuments again. */
   rebuild(animate = true) {
     this.liftEnd();
+    this.vortexEnd();
+    this.raptureEnd();
     for (const piece of this.list.slice()) this.remove(piece);
     for (const glow of this.glows) glow.material.dispose();
     this.glows.length = 0;
@@ -67,7 +124,7 @@ export class Pieces {
     geometry.setAttribute('color', new THREE.BufferAttribute(solid.col, 3));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, this.material);
+    const mesh = new THREE.Mesh(geometry, this.materials[solid.kind] || this.materials.plain);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.position.copy(position);
     mesh.quaternion.copy(quaternion);
@@ -99,6 +156,8 @@ export class Pieces {
     if (i >= 0) this.list.splice(i, 1);
     this.byCollider.delete(piece.handle);
     this.held.delete(piece);
+    this.pulled.delete(piece);
+    this.floating.delete(piece);
     this.glows = this.glows.filter(g => {
       if (g.parent !== piece.mesh) return true;
       g.material.dispose(); g.geometry.dispose();
@@ -110,6 +169,7 @@ export class Pieces {
   }
 
   release(piece, linvel, spin) {
+    this.freed++;
     piece.fixed = false;
     piece.building = null;
     piece.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
@@ -196,6 +256,7 @@ export class Pieces {
         this.remove(piece);
         const kept = this.add(releaseAbove ? split.below : split.above, pos, quat, { fixed: true, building });
         const freed = this.add(releaseAbove ? split.above : split.below, pos, quat, { fixed: false, linvel: push, angvel: spin });
+        this.freed++;
         this.addGlow(kept, releaseAbove ? split.capBelow : split.capAbove);
         this.addGlow(freed, releaseAbove ? split.capAbove : split.capBelow);
         cuts.push(this.capCentre(split.capBelow, pos, quat));
@@ -321,9 +382,10 @@ export class Pieces {
    * @param {number} [options.breakRadius] metres within which pieces are broken up (default half the radius)
    * @param {number} [options.cuts] breaking planes per piece
    * @param {number} [options.lift] upward bias of the throw, 0..1
+   * @param {number} [options.maxBreak] most pieces broken up by one blast
    * @returns {number} how many pieces were affected
    */
-  blast(centre, radius, speed, { breakRadius = radius * 0.5, cuts = 2, lift = 0.45 } = {}) {
+  blast(centre, radius, speed, { breakRadius = radius * 0.5, cuts = 2, lift = 0.45, maxBreak = 12 } = {}) {
     const reach = (piece) => this.centreOf(piece, tmpV).distanceTo(centre) - piece.mesh.geometry.boundingSphere.radius;
 
     // Free standing stone inside the blast, lowest affected piece first per monument.
@@ -339,7 +401,7 @@ export class Pieces {
     const toBreak = this.list
       .filter(p => !p.fixed && p.fade === null && p.volume >= MIN_FRACTURE_VOLUME && reach(p) < breakRadius)
       .sort((a, b) => b.volume - a.volume)
-      .slice(0, 12);
+      .slice(0, maxBreak);
     for (const piece of toBreak) this.fracture(piece, centre, cuts);
 
     // Throw everything loose within reach. Small chunks fly further than big blocks.
@@ -393,6 +455,75 @@ export class Pieces {
   liftEnd() {
     for (const piece of this.held) piece.body.setGravityScale(1, true);
     this.held.clear();
+  }
+
+  /**
+   * A singularity: tears loose everything within `radius`, drags it inward in
+   * a spiral, and swallows what reaches the middle. Call every frame it is open.
+   * @param {number} strength inward pull at the centre, metres per second squared
+   * @returns {number} how many pieces were swallowed this call
+   */
+  vortex(centre, radius, strength, dt) {
+    if (dt <= 0) return 0;
+    let swallowed = 0;
+    for (const piece of this.list.slice()) {
+      if (piece.rise !== null || piece.fade !== null) continue;
+      const c = this.centreOf(piece), distance = c.distanceTo(centre);
+      if (distance > radius) continue;
+      if (piece.fixed) this.releaseAbove(piece.building, c.y - 0.05);
+      if (piece.fixed) continue;
+      if (distance < 2) {
+        piece.fade = 0.22;             // shrinks away to nothing
+        swallowed++;
+        continue;
+      }
+      if (!this.pulled.has(piece)) {
+        this.pulled.add(piece);
+        piece.body.setGravityScale(0.15, true);
+      }
+      const inward = centre.clone().sub(c).divideScalar(distance);
+      const swirl = new THREE.Vector3().crossVectors(UP, inward);
+      const pull = strength * (0.3 + 0.7 * (1 - distance / radius));
+      const v = piece.body.linvel(), damp = Math.exp(-dt * 0.9);
+      piece.body.setLinvel({
+        x: v.x * damp + (inward.x * pull + swirl.x * pull * 0.55) * dt,
+        y: v.y * damp + (inward.y * pull + swirl.y * pull * 0.55) * dt,
+        z: v.z * damp + (inward.z * pull + swirl.z * pull * 0.55) * dt,
+      }, true);
+    }
+    return swallowed;
+  }
+
+  /** Close the singularity: what it was dragging falls normally again. */
+  vortexEnd() {
+    for (const piece of this.pulled) piece.body.setGravityScale(1, true);
+    this.pulled.clear();
+  }
+
+  /**
+   * Rapture: every monument with stone inside the radius comes apart and falls
+   * upward, along with any rubble there, until raptureEnd.
+   */
+  raptureStart(centre, radius) {
+    const flat = (piece) => { const c = this.centreOf(piece, tmpV); return Math.hypot(c.x - centre.x, c.z - centre.z); };
+    const buildings = new Set();
+    for (const piece of this.list) if (piece.fixed && piece.rise === null && flat(piece) < radius) buildings.add(piece.building);
+    for (const building of buildings) this.releaseAbove(building, -Infinity);
+    for (const piece of this.list) {
+      if (piece.fixed || piece.fade !== null || flat(piece) > radius) continue;
+      this.floating.add(piece);
+      piece.body.setGravityScale(-0.3, true);
+      const v = piece.body.linvel();
+      piece.body.setLinvel({ x: v.x, y: v.y + 0.8 + Math.random() * 1.6, z: v.z }, true);
+      piece.body.setAngvel({ x: (Math.random() - 0.5) * 0.5, y: (Math.random() - 0.5) * 0.5, z: (Math.random() - 0.5) * 0.5 }, true);
+    }
+    return this.floating.size;
+  }
+
+  /** Gravity returns: everything that was rising falls. */
+  raptureEnd() {
+    for (const piece of this.floating) piece.body.setGravityScale(1, true);
+    this.floating.clear();
   }
 
   /** Keep the loose piece count bounded by fading out the smallest ones. */
