@@ -125,7 +125,7 @@ export class Spells {
   strikeAt(target, piece = null) {
     if (piece) this.pieces.loosen(piece);
     // A tight, violent hit: little throw, lots of breaking.
-    this.pieces.blast(target.clone().setY(Math.max(target.y, 0.3)), 2.4, 7, { breakRadius: 3.4, cuts: 3, lift: 0.6 });
+    this.pieces.blast(target.clone().setY(Math.max(target.y, 0.3)), 2.4, 7, { breakRadius: 3.4, cuts: 3, lift: 0.6, maxBreak: 5 });
 
     this.bolt = { target, life: BOLT_TIME, rejittered: false };
     this.poseBolt(target);
