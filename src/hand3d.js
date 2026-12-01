@@ -65,15 +65,14 @@ export class Hand3D {
    * @param {number} aspect camera image aspect ratio
    * @param {number} ndcX cursor position on screen, -1..1
    * @param {number} ndcY cursor position on screen, -1..1 (up positive)
-   * @param {boolean} pinching anchor the cursor to the pinch point instead of the fingertip
-   * @param {number} heat 0..1, shifts the glow toward amber while a cut is charged
+   * @param {'tip'|'pinch'|'centre'} anchor which part of the hand sits under the cursor
+   * @param {number} heat 0..1, shifts the glow toward amber while a spell is charged
    */
-  update(lm, aspect, ndcX, ndcY, pinching, heat, dt) {
+  update(lm, aspect, ndcX, ndcY, anchor, heat, dt) {
     const palm = Math.max(Math.hypot((lm[0].x - lm[9].x) * aspect, lm[0].y - lm[9].y, (lm[0].z - lm[9].z) * aspect), 1e-6);
     const scale = PALM_LENGTH / palm;
-    const ax = pinching ? (lm[4].x + lm[8].x) / 2 : lm[8].x;
-    const ay = pinching ? (lm[4].y + lm[8].y) / 2 : lm[8].y;
-    const az = pinching ? (lm[4].z + lm[8].z) / 2 : lm[8].z;
+    const at = (key) => anchor === 'pinch' ? (lm[4][key] + lm[8][key]) / 2 : anchor === 'tip' ? lm[8][key] : lm[9][key];
+    const ax = at('x'), ay = at('y'), az = at('z');
 
     // Place the anchor under the cursor, then hang the rest of the hand off it.
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);

@@ -1,5 +1,15 @@
-// Turns the 21 hand landmarks from the tracker into the few poses the game
-// uses: pointing, pinching and a closed fist. Pure logic, no browser APIs.
+// Turns the 21 hand landmarks from the tracker into the poses the game uses.
+// Pure logic, no browser APIs.
+//
+// Poses, most specific first:
+//   pinch    thumb tip on index tip
+//   point    index out, the rest folded
+//   victory  index and middle out
+//   horns    index and pinky out
+//   open     all four fingers out
+//   thumb    fingers folded, thumb sticking out (thumbs-up)
+//   fist     everything folded
+//   other    anything in between
 
 export const LM = {
   WRIST: 0, THUMB_TIP: 4,
@@ -34,16 +44,22 @@ const PINCH_ON = 0.32, PINCH_OFF = 0.52;
 // Index tip to its own knuckle, in palm lengths. Below this the finger is
 // folded into a fist, where thumb and index also touch but it is not a pinch.
 const FOLDED = 0.42;
+// Thumb tip to index tip with the fingers folded, in palm lengths: far apart is a thumbs-up.
+const THUMB_OUT = 0.75, THUMB_IN = 0.55;
+// The pinky has to be clearly out for horns, so a relaxed pinky while pointing still points.
+const PINKY_CLEAR = 1.3;
 
 export class GestureReader {
   constructor() {
     this.extended = [false, false, false, false];
     this.pinching = false;
+    this.thumbOut = false;
   }
 
   reset() {
     this.extended.fill(false);
     this.pinching = false;
+    this.thumbOut = false;
   }
 
   /**
@@ -54,10 +70,12 @@ export class GestureReader {
     const dist = (a, b) => Math.hypot((lm[a].x - lm[b].x) * aspect, lm[a].y - lm[b].y, (lm[a].z - lm[b].z) * aspect);
     const palm = Math.max(dist(LM.WRIST, LM.MIDDLE_MCP), 1e-6);
 
+    let pinkyRatio = 0;
     FINGERS.forEach(([pip, tip], i) => {
       const ratio = dist(tip, LM.WRIST) / Math.max(dist(pip, LM.WRIST), 1e-6);
       if (ratio > EXTEND_ON) this.extended[i] = true;
       else if (ratio < EXTEND_OFF) this.extended[i] = false;
+      if (i === 3) pinkyRatio = ratio;
     });
 
     const pinchDist = dist(LM.THUMB_TIP, LM.INDEX_TIP) / palm;
@@ -66,18 +84,34 @@ export class GestureReader {
     else if (pinchDist > PINCH_OFF || indexReach < FOLDED * 0.8) this.pinching = false;
 
     const [index, middle, ring, pinky] = this.extended;
+    const folded = !index && !middle && !ring && !pinky;
+    if (pinchDist > THUMB_OUT) this.thumbOut = true;
+    else if (pinchDist < THUMB_IN) this.thumbOut = false;
+
+    let pose = 'other';
+    if (this.pinching) pose = 'pinch';
+    else if (index && !middle && !ring && pinky && pinkyRatio > PINKY_CLEAR) pose = 'horns';
+    else if (index && !middle && !ring) pose = 'point';
+    else if (index && middle && !ring && !pinky) pose = 'victory';
+    else if (index && middle && ring && pinky) pose = 'open';
+    else if (folded && this.thumbOut) pose = 'thumb';
+    else if (folded && indexReach < 0.6) pose = 'fist';
+
     return {
+      pose,
       palm,
       pinchDist,
-      pinching: this.pinching,
-      pointing: index && !middle && !ring && !this.pinching,
-      fist: !index && !middle && !ring && !pinky && !this.pinching && indexReach < 0.6,
-      open: index && middle && ring && pinky,
+      pinching: pose === 'pinch',
+      pointing: pose === 'point',
+      fist: pose === 'fist',
+      open: pose === 'open',
       tip: { x: lm[LM.INDEX_TIP].x, y: lm[LM.INDEX_TIP].y },
       pinchPoint: {
         x: (lm[LM.INDEX_TIP].x + lm[LM.THUMB_TIP].x) / 2,
         y: (lm[LM.INDEX_TIP].y + lm[LM.THUMB_TIP].y) / 2,
       },
+      // Middle knuckle: barely moves when the fingers open or close.
+      centre: { x: lm[LM.MIDDLE_MCP].x, y: lm[LM.MIDDLE_MCP].y },
     };
   }
 }
@@ -87,9 +121,12 @@ export class GestureReader {
  * (0..1, origin top left). The image is mirrored so the cursor follows the
  * hand like a mirror, and stretched around the centre so a comfortable hand
  * movement reaches the screen edges.
+ *
+ * Pointing and pinching aim with the fingertip. Every other pose aims with
+ * the middle of the hand, which stays put while the fingers open and close.
  */
 export function cursorFromHand(reading, gain = 1.35) {
-  const src = reading.pinching ? reading.pinchPoint : reading.tip;
+  const src = reading.pose === 'pinch' ? reading.pinchPoint : reading.pose === 'point' ? reading.tip : reading.centre;
   const clamp = (n) => Math.min(1, Math.max(0, n));
   return { u: clamp(0.5 + (0.5 - src.x) * gain), v: clamp(0.5 + (src.y - 0.5) * gain) };
 }

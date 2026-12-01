@@ -90,6 +90,57 @@ export class Particles {
     }
   }
 
+  /** Fireball going off: a bright core, flying embers, then smoke. */
+  fireBurst(p, power) {
+    const embers = Math.round(30 + power * 50), reach = 5 + power * 9;
+    for (let i = 0; i < embers; i++) {
+      const a = Math.random() * Math.PI * 2, up = Math.random(), s = (0.3 + Math.random()) * reach;
+      const flat = Math.sqrt(1 - up * up);
+      this.spawn(p.x, p.y, p.z, Math.cos(a) * flat * s, up * s * 0.9 + 1, Math.sin(a) * flat * s,
+        { life: 0.4 + Math.random() * 0.7, size: 0.16 + Math.random() * 0.3, color: Math.random() < 0.35 ? [1, 0.95, 0.7] : [1, 0.5, 0.12], glow: 1, gravity: 6 });
+    }
+    for (let i = 0; i < 6; i++) {
+      this.spawn(p.x + (Math.random() - 0.5), p.y + Math.random(), p.z + (Math.random() - 0.5), 0, 1.5, 0,
+        { life: 0.22 + Math.random() * 0.15, size: (2.2 + Math.random() * 2) * (0.6 + power), color: [1, 0.72, 0.3], glow: 1, grow: 1.2 });
+    }
+    this.smoke(p, Math.round(8 + power * 10), 1 + power * 2);
+  }
+
+  /** Dark smoke drifting up. */
+  smoke(p, count, spread = 1) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2, s = Math.random() * spread * 1.6;
+      this.spawn(p.x + Math.cos(a) * s * 0.4, p.y + Math.random() * spread * 0.5, p.z + Math.sin(a) * s * 0.4, Math.cos(a) * s, 1.2 + Math.random() * 2.2, Math.sin(a) * s,
+        { life: 1.4 + Math.random() * 1.6, size: 0.9 + Math.random() * 1.4, color: [0.16, 0.12, 0.16], grow: 2 });
+    }
+  }
+
+  /** One puff behind a flying fireball. */
+  trail(p) {
+    this.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5,
+      { life: 0.3 + Math.random() * 0.25, size: 0.35 + Math.random() * 0.3, color: [1, 0.55, 0.15], glow: 1 });
+  }
+
+  /** Sparks thrown out by a lightning strike. */
+  shockSparks(p) {
+    for (let i = 0; i < 46; i++) {
+      const a = Math.random() * Math.PI * 2, s = 3 + Math.random() * 13;
+      this.spawn(p.x, p.y + 0.2, p.z, Math.cos(a) * s, 1 + Math.random() * 9, Math.sin(a) * s,
+        { life: 0.3 + Math.random() * 0.6, size: 0.1 + Math.random() * 0.16, color: Math.random() < 0.5 ? [0.85, 0.95, 1] : [0.45, 0.7, 1], glow: 1, gravity: 12 });
+    }
+    this.spawn(p.x, p.y + 0.6, p.z, 0, 0, 0, { life: 0.18, size: 6, color: [0.75, 0.88, 1], glow: 1, grow: 0.8 });
+    this.smoke(p, 7, 1.2);
+  }
+
+  /** Motes drawn up into a lift field. */
+  liftMotes(centre, radius) {
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * radius;
+      this.spawn(centre.x + Math.cos(a) * r, 0.1 + Math.random() * centre.y * 0.6, centre.z + Math.sin(a) * r, -Math.sin(a) * 1.2, 2.5 + Math.random() * 3, Math.cos(a) * 1.2,
+        { life: 0.8 + Math.random() * 0.7, size: 0.1 + Math.random() * 0.1, color: [0.4, 0.95, 0.85], glow: 1 });
+    }
+  }
+
   /** Rising motes while the monuments grow back. */
   mendMotes(p) {
     this.spawn(p.x + (Math.random() - 0.5) * 3, Math.random() * 1.5, p.z + (Math.random() - 0.5) * 3, 0, 2 + Math.random() * 3, 0,
@@ -149,6 +200,9 @@ export class Overlay {
    * @param {boolean} view.armed the blade is out
    * @param {{x:number, y:number}|null} view.line start of the line being drawn
    * @param {number} view.mend 0..1 progress of the restore gesture
+   * @param {number|null} view.charge ember charge 0..1 while one is held, else null
+   * @param {boolean} view.lifting the lift field is up
+   * @param {'sunder'|'ember'|'lift'|'storm'} view.aim which cursor to show when idle
    */
   draw(view, dt) {
     const ctx = this.ctx;
@@ -175,10 +229,35 @@ export class Overlay {
       this.sparkle(view.x, view.y, 17, 1);
     } else if (view.present && view.armed) {
       this.sparkle(view.x, view.y, 15 + Math.sin(this.time * 7) * 3, 1);
+    } else if (view.present && view.charge !== null) {
+      // Ember: a ring that fills as the charge builds.
+      const r = 26 + view.charge * 12;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255, 170, 70, 0.3)';
+      ctx.beginPath(); ctx.arc(view.x, view.y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 200, 110, 0.95)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(view.x, view.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * view.charge); ctx.stroke();
+    } else if (view.present && view.lifting) {
+      // Lift: two rings turning against each other.
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.9)';
+      ctx.lineWidth = 3;
+      for (const [r, dir] of [[20, 1], [30, -1]]) {
+        const a = this.time * 2.2 * dir;
+        ctx.beginPath(); ctx.arc(view.x, view.y, r, a, a + Math.PI * 1.3); ctx.stroke();
+      }
     } else if (view.present) {
       ctx.strokeStyle = 'rgba(190, 250, 240, 0.7)';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(view.x, view.y, 9, 0, Math.PI * 2); ctx.stroke();
+      if (view.aim === 'storm') {
+        // Storm: a crosshair, since the strike lands exactly here.
+        ctx.beginPath();
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          ctx.moveTo(view.x + dx * 13, view.y + dy * 13); ctx.lineTo(view.x + dx * 22, view.y + dy * 22);
+        }
+        ctx.stroke();
+      }
     }
 
     if (view.present && view.mend > 0) {

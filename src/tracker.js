@@ -9,7 +9,7 @@ export class HandTracker {
     this.video = video;
     this.landmarker = null;
     this.lastVideoTime = -1;
-    this.lastResult = null;
+    this.lastResult = [];
     this.delegate = null;
   }
 
@@ -36,7 +36,7 @@ export class HandTracker {
     const options = (delegate) => ({
       baseOptions: { modelAssetPath: MODEL_PATH, delegate },
       runningMode: 'VIDEO',
-      numHands: 1,
+      numHands: 2,
       minHandDetectionConfidence: 0.5,
       minHandPresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
@@ -52,15 +52,14 @@ export class HandTracker {
   }
 
   /**
-   * Landmarks for the current camera frame, or null when no hand is visible.
+   * Landmark sets for the hands in the current camera frame (none, one or two).
    * Detection only runs when the camera has delivered a new frame.
    */
   detect(nowMs) {
-    if (!this.landmarker || this.video.readyState < 2) return null;
+    if (!this.landmarker || this.video.readyState < 2) return [];
     if (this.video.currentTime !== this.lastVideoTime) {
       this.lastVideoTime = this.video.currentTime;
-      const result = this.landmarker.detectForVideo(this.video, nowMs);
-      this.lastResult = result.landmarks && result.landmarks.length ? result.landmarks[0] : null;
+      this.lastResult = this.landmarker.detectForVideo(this.video, nowMs).landmarks || [];
     }
     return this.lastResult;
   }
@@ -71,6 +70,6 @@ export class HandTracker {
     this.video.srcObject = null;
     this.landmarker?.close();
     this.landmarker = null;
-    this.lastResult = null;
+    this.lastResult = [];
   }
 }

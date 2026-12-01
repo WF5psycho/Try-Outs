@@ -43,28 +43,27 @@ html, body {
   top: max(14px, env(safe-area-inset-top));
   left: max(14px, env(safe-area-inset-left));
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  max-width: calc(100vw - 170px);
 }
 .spell {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px 7px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel);
-  backdrop-filter: blur(8px);
+  gap: 7px;
+  padding: 6px 10px 6px 7px;
   font-size: 13px;
   letter-spacing: 0.04em;
-  opacity: 0.55;
+  opacity: 0.6;
   transition: opacity 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
-.spell svg { width: 24px; height: 24px; }
+.spell svg { width: 24px; height: 24px; flex: none; }
+.spell .sign { font-size: 15px; opacity: 0.85; }
 .spell.active { opacity: 1; border-color: var(--amber); box-shadow: 0 0 18px rgba(255, 179, 71, 0.35); }
-#spell-mend.active { border-color: var(--teal); box-shadow: 0 0 18px rgba(94, 234, 212, 0.4); }
+.spell[data-spell="lift"].active, .spell[data-spell="mend"].active { border-color: var(--teal); box-shadow: 0 0 18px rgba(94, 234, 212, 0.4); }
+.spell[data-spell="storm"].active { border-color: #bcdcff; box-shadow: 0 0 18px rgba(188, 220, 255, 0.45); }
+/* With hands the gesture casts the spell, so the sign is the useful label. With the pointer, the name is. */
+body[data-mode="pointer"] .spell .sign { display: none; }
 
 #tools {
   position: absolute;
@@ -97,17 +96,13 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   align-items: center;
   gap: 12px;
   max-width: calc(100vw - 28px);
-  padding: 10px 20px 10px 14px;
+  padding: 10px 20px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 22px;
   background: var(--panel);
   backdrop-filter: blur(8px);
 }
-#prompt p { margin: 0; font-size: clamp(15px, 2.2vw, 19px); white-space: nowrap; }
-#steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
-#steps li { width: 9px; height: 9px; border-radius: 50%; background: var(--line); transition: background 0.15s, box-shadow 0.15s; }
-#steps li.done { background: var(--teal); }
-#steps li.now { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+#prompt p { margin: 0; font-size: clamp(14px, 2vw, 18px); text-align: center; }
 
 #cam {
   position: absolute;
@@ -125,6 +120,30 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 }
 #cam video, #cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
+#stick {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: clamp(92px, 13vw, 128px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+#stick-knob {
+  width: 42%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgba(253, 243, 227, 0.75);
+  pointer-events: none;
+}
+
 /* --- Start screen -------------------------------------------------------- */
 
 #start {
@@ -137,8 +156,8 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   overflow: auto;
 }
 .card {
-  width: min(460px, 100%);
-  padding: 30px 30px 24px;
+  width: min(520px, 100%);
+  padding: 26px 26px 22px;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: rgba(22, 17, 46, 0.78);
@@ -157,16 +176,20 @@ h1 {
   background-clip: text;
   color: transparent;
 }
-.tagline { margin: 4px 0 20px; opacity: 0.8; }
+.tagline { margin: 4px 0 16px; opacity: 0.8; }
 .how {
-  margin: 0 0 18px;
-  padding: 14px 16px 14px 36px;
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 8px 12px;
   border-radius: 14px;
+  border-spacing: 0 6px;
   background: rgba(255, 255, 255, 0.05);
   text-align: left;
-  line-height: 1.75;
-  font-size: 15px;
+  line-height: 1.4;
+  font-size: 14px;
 }
+.how td { vertical-align: top; }
+.how td:first-child { width: 5.2em; padding-right: 8px; white-space: nowrap; font-size: 16px; }
 .how b { color: var(--amber); }
 #status { min-height: 1.4em; margin: 0 0 12px; font-size: 14px; color: var(--teal); }
 #status.error { color: #ffb4a8; }
@@ -175,9 +198,15 @@ h1 {
 button.primary { background: var(--amber); border-color: var(--amber); color: #2a1a05; font-weight: 700; }
 .fine { margin: 16px 0 0; font-size: 12px; opacity: 0.6; }
 
+/* On narrower screens the prompt would run into the camera preview and the stick: lift it above them. */
+@media (max-width: 1100px) {
+  #prompt { bottom: calc(max(18px, env(safe-area-inset-bottom)) + clamp(92px, 13vw, 128px) + 12px); }
+  body[data-mode="hand"] #prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + clamp(120px, 21vw, 250px) * 0.8 + 12px); }
+}
+
 @media (max-width: 560px) {
-  .spell span { display: none; }
+  .spell .name { display: none; }
+  body[data-mode="pointer"] .spell .sign { display: none; }
   .spell { padding: 7px; }
-  /* Sit above the camera preview, which is 120px wide (90px tall) at this size. */
-  #prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 104px); }
+  #spells { max-width: calc(100vw - 150px); }
 }

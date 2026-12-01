@@ -1,13 +1,35 @@
 # Sunder
 
-A browser game where you cut stone monuments in two with your bare hand, tracked by your webcam.
+A browser game: walk a field of stone monuments and take them apart with spells cast by hand gestures, tracked by your webcam.
 
-1. **Point** one finger to summon the blade.
-2. **Pinch** thumb and finger where the cut should begin.
-3. **Drag** across a monument, then **let go**. The stone splits along the line you drew and whatever is above the cut slides off and collapses.
-4. Hold a **fist** for a second to rebuild everything.
+## Spells
 
-No webcam? Choose "Play with mouse or touch" and press, drag and release instead.
+| Gesture | Spell | What it does |
+| --- | --- | --- |
+| ☝ point, then 🤏 pinch, drag, let go | **Sunder** | Cuts every monument the line crosses. Whatever is above the cut slides off. |
+| ✋ open hand, then ✊ close it | **Ember** | The open hand charges a fireball (longer is stronger); closing it throws the fireball where the hand was aiming. It explodes on impact. |
+| ✌ victory sign, held | **Lift** | Pulls the stone you aim at loose and floats it. Move your hand to carry it, drop the sign to let go. |
+| 🤘 horns, held | **Storm** | Lightning strikes where you aim and shatters what it hits. Keeps striking while held. |
+| 👍 thumbs-up, held | **Mend** | Rebuilds everything. |
+
+No webcam? Choose "Play with mouse or touch": pick a spell in the bar (or keys `1`–`4`), then press, hold, drag or click as the prompt says.
+
+## Walking
+
+| Input | Action |
+| --- | --- |
+| `W` `S` or `↑` `↓` | Walk forward / back |
+| `A` `D` | Step left / right |
+| `Q` `E` or `←` `→` | Turn |
+| `Shift` | Run |
+| Right mouse button drag | Look around |
+| On-screen stick (bottom right) | Up/down walks, left/right turns |
+| Second hand, closed | An air joystick: close your other hand and move it up to walk, sideways to turn. Open it to stop. |
+| Casting hand near a screen edge | The view turns that way |
+
+Standing stone blocks your way; loose rubble does not. `R` mends, `M` toggles sound.
+
+Tips for the webcam: sit so your hands are well lit and fully in frame. The first hand the camera sees casts spells; a second hand steers.
 
 ## Run it
 
@@ -18,19 +40,7 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Any static server works. The camera only opens on `localhost` or over HTTPS, so to play from another device, host the folder on an HTTPS static host.
-
-## Controls
-
-| Input | Action |
-| --- | --- |
-| Point, pinch, drag, let go | Cut |
-| Hold a fist | Mend (rebuild the monuments) |
-| Mouse or touch drag | Cut |
-| `R` or the Mend button | Mend |
-| `M` or the Sound button | Sound on/off |
-
-Tips for the webcam: sit so your hand is well lit and fully in frame, and keep the pinch closed while you drag. The line ends where the pinch was last closed.
+Any static server works. The camera only opens on `localhost` or over HTTPS, so to play from another device, host the folder on an HTTPS static host such as GitHub Pages.
 
 ## Privacy
 
@@ -41,16 +51,19 @@ Hand tracking runs entirely in the browser. The tracking model and its runtime a
 | File | Role |
 | --- | --- |
 | `src/main.js` | Wires input to the game and runs the frame loop |
-| `src/tracker.js` | Webcam and hand landmark detection (MediaPipe Hand Landmarker) |
-| `src/gestures.js` | Turns 21 hand landmarks into pointing / pinching / fist |
-| `src/caster.js` | State machine for the point, pinch, drag, release sequence |
+| `src/tracker.js` | Webcam and hand landmark detection (MediaPipe Hand Landmarker, up to two hands) |
+| `src/gestures.js` | Turns 21 hand landmarks into a pose: pinch, point, victory, horns, open, thumb, fist |
+| `src/hands.js` | Decides which hand casts and which steers; the air joystick |
+| `src/spellbook.js` | State machine that turns poses over time into spell events |
+| `src/spells.js` | Ember, Storm and Lift: what they do and how they look |
 | `src/geom.js` | Convex solids and plane slicing |
-| `src/pieces.js` | Stone pieces, physics bodies (Rapier) and the cut itself |
+| `src/pieces.js` | Stone pieces and their physics (Rapier): cutting, blasting, fracturing, lifting |
+| `src/player.js` | Walking, view direction and collision |
 | `src/world.js` | Sky, ground, lighting and the monument blueprints |
 | `src/hand3d.js` | The on-screen hand that mirrors yours |
-| `src/fx.js`, `src/audio.js` | Particles, the cut line, and synthesised sound |
+| `src/fx.js`, `src/audio.js` | Particles, cursors, and synthesised sound |
 
-A drawn line and the camera position define a plane. Every monument the line passes over is split by that plane: each stone part is cut into two closed convex halves, the halves beyond the cut become loose physics bodies, and the rest stays standing.
+Every monument is a stack of convex stone parts held fixed until a spell frees them. A cut splits parts along the plane through your eye and the line you drew. A blast frees everything at or above the lowest part it reaches, breaks the nearest parts into chunks with random planes, and throws them outward. Loose parts are ordinary rigid bodies.
 
 ## Tests
 
@@ -58,7 +71,7 @@ A drawn line and the camera position define a plane. Every monument the line pas
 node --test tests/*.test.mjs
 ```
 
-These cover the slicing maths, gesture classification and the casting state machine. They need Node 20 or newer and no dependencies.
+These cover the slicing maths, pose classification, the two-hand logic and the spell state machine. They need Node 20 or newer and no dependencies.
 
 ## Third-party code
 

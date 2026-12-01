@@ -6,6 +6,8 @@ export class Sfx {
     this.ctx = null;
     this.muted = false;
     this.hum = null;
+    this.chargeHum = null;
+    this.liftHum = null;
     this.lastThud = 0;
   }
 
@@ -120,6 +122,70 @@ export class Sfx {
     this.lastThud = this.ctx.currentTime;
     this.tone('sine', 95 + Math.random() * 40, 34, 0.32, 0.12 + 0.4 * strength);
     this.burst('lowpass', 520, 70, 0.28, 0.08 + 0.25 * strength);
+  }
+
+  /** Held tone while an ember charges; `power` 0..1. */
+  charging(power) {
+    if (!this.ctx) return;
+    if (!this.chargeHum) {
+      const osc = this.ctx.createOscillator(), amp = this.ctx.createGain();
+      osc.type = 'triangle';
+      amp.gain.value = 0.0001;
+      osc.connect(amp).connect(this.master);
+      osc.start();
+      this.chargeHum = { osc, amp };
+    }
+    const t = this.ctx.currentTime;
+    this.chargeHum.osc.frequency.setTargetAtTime(140 + power * 380, t, 0.06);
+    this.chargeHum.amp.gain.setTargetAtTime(0.05 + power * 0.07, t, 0.05);
+  }
+
+  stopCharging() {
+    if (!this.chargeHum) return;
+    const { osc, amp } = this.chargeHum, t = this.ctx.currentTime;
+    amp.gain.setTargetAtTime(0.0001, t, 0.03);
+    osc.stop(t + 0.25);
+    this.chargeHum = null;
+  }
+
+  launch() {
+    this.burst('bandpass', 900, 2600, 0.35, 0.35, 0.8);
+    this.tone('sawtooth', 220, 90, 0.3, 0.08);
+  }
+
+  /** @param {number} power 0..1 @param {number} nearness 0..1, 1 = right next to the player */
+  boom(power, nearness) {
+    const gain = (0.35 + 0.5 * power) * (0.25 + 0.75 * nearness);
+    this.tone('sine', 120, 28, 0.9, gain);
+    this.burst('lowpass', 1800, 60, 0.9, gain * 0.9);
+    this.burst('bandpass', 3000, 400, 0.25, gain * 0.4, 0.7);
+  }
+
+  thunder(nearness) {
+    const gain = 0.3 + 0.6 * nearness;
+    this.burst('highpass', 2500, 6000, 0.12, gain * 0.7);           // the crack
+    this.burst('lowpass', 700, 50, 1.6, gain);                       // the roll
+    this.tone('sine', 90, 30, 1.2, gain * 0.7);
+  }
+
+  /** Shimmer while stones are held in the air. */
+  lifting(on) {
+    if (!this.ctx) return;
+    if (on && !this.liftHum) {
+      const a = this.ctx.createOscillator(), b = this.ctx.createOscillator(), amp = this.ctx.createGain();
+      a.type = b.type = 'sine';
+      a.frequency.value = 196; b.frequency.value = 294.5;          // a fifth, slightly detuned so it beats
+      amp.gain.value = 0.0001;
+      a.connect(amp); b.connect(amp); amp.connect(this.master);
+      a.start(); b.start();
+      amp.gain.setTargetAtTime(0.06, this.ctx.currentTime, 0.15);
+      this.liftHum = { a, b, amp };
+    } else if (!on && this.liftHum) {
+      const { a, b, amp } = this.liftHum, t = this.ctx.currentTime;
+      amp.gain.setTargetAtTime(0.0001, t, 0.08);
+      a.stop(t + 0.5); b.stop(t + 0.5);
+      this.liftHum = null;
+    }
   }
 
   mend() {

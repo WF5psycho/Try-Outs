@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GestureReader, OneEuro } from '../src/gestures.js';
+import { GestureReader, OneEuro, cursorFromHand } from '../src/gestures.js';
 
 // Builds a rough upright hand in image space (y grows downward). `curl` per
 // finger is 0 for straight and 1 for folded into the palm.
@@ -44,6 +44,24 @@ test('pinch: thumb tip on index tip, with or without the other fingers out', () 
   assert.equal(g.pinching, true);
   assert.equal(g.pointing, false);
   assert.equal(g.fist, false);
+});
+
+test('victory, horns and thumbs-up', () => {
+  assert.equal(new GestureReader().read(hand({ curl: [0, 0, 1, 1] }), ASPECT).pose, 'victory');
+  assert.equal(new GestureReader().read(hand({ curl: [0, 1, 1, 0] }), ASPECT).pose, 'horns');
+  const thumbsUp = hand({ curl: [1, 1, 1, 1] });
+  thumbsUp[4] = { x: 0.4, y: 0.42, z: 0 };            // thumb raised well clear of the folded fingers
+  assert.equal(new GestureReader().read(thumbsUp, ASPECT).pose, 'thumb');
+  // A half-raised pinky while pointing is still pointing.
+  assert.equal(new GestureReader().read(hand({ curl: [0, 1, 1, 0.75] }), ASPECT).pose, 'point');
+});
+
+test('the cursor follows the fingertip when pointing and the hand centre otherwise', () => {
+  const pointing = new GestureReader().read(hand({ curl: [0, 1, 1, 1] }), ASPECT);
+  const open = new GestureReader().read(hand(), ASPECT);
+  assert.ok(cursorFromHand(pointing).v < cursorFromHand(open).v, 'fingertip is above the knuckles');
+  const fist = new GestureReader().read(hand({ curl: [1, 1, 1, 1], thumbTo: 8 }), ASPECT);
+  assert.deepEqual(cursorFromHand(open), cursorFromHand(fist));
 });
 
 test('fist is not mistaken for a pinch', () => {

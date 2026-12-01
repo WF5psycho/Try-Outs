@@ -1,6 +1,8 @@
-// Cuttable stone pieces: each one is a convex mesh with a physics body.
-// Standing monuments are made of fixed pieces; a cut splits pieces along a
-// plane and turns whatever lies beyond the cut into loose, falling bodies.
+// Stone pieces: each one is a convex mesh with a physics body.
+// Standing monuments are made of fixed pieces. Spells act on them here:
+// a cut splits pieces along a plane, a blast breaks and throws them, and a
+// lift field carries loose ones. Whatever loses its support becomes a loose,
+// falling body.
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { slice, straddles, volume, centroid, uniquePoints } from './geom.js';
@@ -12,7 +14,10 @@ const MAX_LOOSE = 260;          // loose pieces kept before the smallest are cle
 const RISE_TIME = 0.9;          // seconds for a monument part to grow back
 const GLOW_TIME = 1.8;          // seconds a fresh cut face stays hot
 
+const MIN_FRACTURE_VOLUME = 0.12;   // pieces smaller than this are thrown, not broken further
+
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
 
 export class Pieces {
   static async create(scene) {
@@ -28,10 +33,12 @@ export class Pieces {
     this.list = [];
     this.glows = [];
     this.impacts = [];           // filled each update: { x, y, z, strength }
+    this.byCollider = new Map(); // physics collider handle -> piece, for ray casts
+    this.held = new Set();       // loose pieces carried by the lift field
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92 });
 
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0));
-    this.world.createCollider(RAPIER.ColliderDesc.cuboid(600, 1, 600).setFriction(0.9), ground);
+    this.world.createCollider(RAPIER.ColliderDesc.cuboid(900, 1, 900).setFriction(0.9), ground);
 
     this.rebuild(false);
   }
@@ -40,6 +47,7 @@ export class Pieces {
 
   /** Remove everything and raise the monuments again. */
   rebuild(animate = true) {
+    this.liftEnd();
     for (const piece of this.list.slice()) this.remove(piece);
     for (const glow of this.glows) glow.material.dispose();
     this.glows.length = 0;
@@ -76,18 +84,21 @@ export class Pieces {
       const c = centroid(solid.pos);
       collider = RAPIER.ColliderDesc.ball(Math.cbrt((3 * Math.max(vol, 1e-4)) / (4 * Math.PI))).setTranslation(c[0], c[1], c[2]);
     }
-    this.world.createCollider(collider.setFriction(0.35).setRestitution(0.04).setDensity(2), body);
+    const handle = this.world.createCollider(collider.setFriction(0.35).setRestitution(0.04).setDensity(2), body).handle;
     if (linvel) body.setLinvel(linvel, true);
     if (angvel) body.setAngvel(angvel, true);
 
-    const piece = { mesh, body, solid, building, fixed, volume: vol, rise: null, lastVy: 0, age: 0, fade: null };
+    const piece = { mesh, body, handle, solid, building, fixed, volume: vol, rise: null, lastVy: 0, age: 0, fade: null, liftOffset: null };
     this.list.push(piece);
+    this.byCollider.set(handle, piece);
     return piece;
   }
 
   remove(piece) {
     const i = this.list.indexOf(piece);
     if (i >= 0) this.list.splice(i, 1);
+    this.byCollider.delete(piece.handle);
+    this.held.delete(piece);
     this.glows = this.glows.filter(g => {
       if (g.parent !== piece.mesh) return true;
       g.material.dispose(); g.geometry.dispose();
@@ -232,6 +243,156 @@ export class Pieces {
     glow.userData.life = GLOW_TIME;
     piece.mesh.add(glow);
     this.glows.push(glow);
+  }
+
+  /** World position of a piece's centre. */
+  centreOf(piece, target = new THREE.Vector3()) {
+    return target.copy(piece.mesh.geometry.boundingSphere.center).applyQuaternion(piece.mesh.quaternion).add(piece.mesh.position);
+  }
+
+  /**
+   * First thing a ray hits: stone or the ground.
+   * @returns {{ point: THREE.Vector3, distance: number, piece: object|null } | null} piece is null for the ground
+   */
+  raycast(origin, direction, maxDistance = 200) {
+    const hit = this.world.castRay(new RAPIER.Ray(origin, direction), maxDistance, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+    if (!hit) return null;
+    return {
+      point: new THREE.Vector3().copy(origin).addScaledVector(direction, hit.timeOfImpact),
+      distance: hit.timeOfImpact,
+      piece: this.byCollider.get(hit.collider.handle) || null,
+    };
+  }
+
+  /**
+   * Turn loose every standing piece of a monument at or above a height.
+   * Releasing more than strictly needed is safe: a loose piece that is still
+   * supported simply stays where it is.
+   */
+  releaseAbove(building, height) {
+    const freed = [];
+    for (const piece of this.list) {
+      if (!piece.fixed || piece.building !== building || piece.rise !== null) continue;
+      if (this.centreOf(piece, tmpV).y < height) continue;
+      this.release(piece, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+      freed.push(piece);
+    }
+    return freed;
+  }
+
+  /** Free a piece and everything resting above it in the same monument. */
+  loosen(piece) {
+    if (piece.fixed) this.releaseAbove(piece.building, this.centreOf(piece, tmpV).y - 0.05);
+  }
+
+  /**
+   * Break a loose piece into chunks with random planes through a point near `origin`.
+   * @returns {object[]} the resulting pieces (just the original when it is too small to break)
+   */
+  fracture(piece, origin, cuts) {
+    let chunks = [piece];
+    for (let i = 0; i < cuts; i++) {
+      const next = [];
+      for (const chunk of chunks) {
+        if (chunk.volume < MIN_FRACTURE_VOLUME) { next.push(chunk); continue; }
+        // Aim each plane between the chunk's middle and the impact, so it always passes through stone.
+        const through = this.centreOf(chunk).lerp(origin, 0.25 * Math.random());
+        const normal = new THREE.Vector3().randomDirection();
+        const local = this.localPlane(chunk, normal, normal.dot(through));
+        const split = slice(chunk.solid, local.x, local.y, local.z, local.d, PALETTE.core);
+        if (!split) { next.push(chunk); continue; }
+        const pos = chunk.mesh.position.clone(), quat = chunk.mesh.quaternion.clone();
+        const v = chunk.body.linvel(), w = chunk.body.angvel();
+        this.remove(chunk);
+        next.push(this.add(split.above, pos, quat, { fixed: false, linvel: v, angvel: w }));
+        next.push(this.add(split.below, pos, quat, { fixed: false, linvel: v, angvel: w }));
+      }
+      chunks = next;
+    }
+    return chunks;
+  }
+
+  /**
+   * An explosion: frees what it reaches, breaks stone near the centre, and throws everything outward.
+   * @param {THREE.Vector3} centre
+   * @param {number} radius metres within which standing stone comes loose
+   * @param {number} speed outward speed given at the centre, metres per second
+   * @param {object} [options]
+   * @param {number} [options.breakRadius] metres within which pieces are broken up (default half the radius)
+   * @param {number} [options.cuts] breaking planes per piece
+   * @param {number} [options.lift] upward bias of the throw, 0..1
+   * @returns {number} how many pieces were affected
+   */
+  blast(centre, radius, speed, { breakRadius = radius * 0.5, cuts = 2, lift = 0.45 } = {}) {
+    const reach = (piece) => this.centreOf(piece, tmpV).distanceTo(centre) - piece.mesh.geometry.boundingSphere.radius;
+
+    // Free standing stone inside the blast, lowest affected piece first per monument.
+    const lowest = new Map();
+    for (const piece of this.list) {
+      if (!piece.fixed || piece.rise !== null || reach(piece) > radius * 0.6) continue;
+      const y = this.centreOf(piece, tmpV).y;
+      if (!lowest.has(piece.building) || y < lowest.get(piece.building)) lowest.set(piece.building, y);
+    }
+    for (const [building, y] of lowest) this.releaseAbove(building, y - 0.05);
+
+    // Break up the pieces nearest the centre, biggest first, within a budget.
+    const toBreak = this.list
+      .filter(p => !p.fixed && p.fade === null && p.volume >= MIN_FRACTURE_VOLUME && reach(p) < breakRadius)
+      .sort((a, b) => b.volume - a.volume)
+      .slice(0, 12);
+    for (const piece of toBreak) this.fracture(piece, centre, cuts);
+
+    // Throw everything loose within reach. Small chunks fly further than big blocks.
+    let affected = 0;
+    const throwRadius = radius * 1.6;
+    for (const piece of this.list) {
+      if (piece.fixed || piece.fade !== null) continue;
+      const c = this.centreOf(piece), distance = c.distanceTo(centre);
+      const falloff = 1 - Math.max(distance - piece.mesh.geometry.boundingSphere.radius, 0) / throwRadius;
+      if (falloff <= 0) continue;
+      const dir = c.sub(centre);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+      dir.normalize().lerp(UP, lift).normalize();
+      const push = speed * falloff * Math.min(1.5, 1.3 / (0.5 + Math.cbrt(piece.volume) * 0.5));
+      const v = piece.body.linvel();
+      piece.body.setLinvel({ x: v.x + dir.x * push, y: v.y + dir.y * push, z: v.z + dir.z * push }, true);
+      const spin = 2.5 * falloff;
+      piece.body.setAngvel({ x: (Math.random() - 0.5) * spin, y: (Math.random() - 0.5) * spin, z: (Math.random() - 0.5) * spin }, true);
+      affected++;
+    }
+    this.trim();
+    return affected;
+  }
+
+  /**
+   * Carry loose pieces: everything within `radius` of `centre` floats there, and
+   * stays held as the centre moves. Call every frame while the spell is held.
+   */
+  liftUpdate(centre, radius) {
+    for (const piece of this.list) {
+      if (piece.fixed || piece.fade !== null) continue;
+      const c = this.centreOf(piece, tmpV);
+      if (!this.held.has(piece)) {
+        if (c.distanceTo(centre) > radius) continue;
+        this.held.add(piece);
+        piece.body.setGravityScale(0, true);
+        // Keep the pile's rough shape instead of crushing everything into one point.
+        piece.liftOffset = c.clone().sub(centre).clampLength(0, radius * 0.5);
+      }
+      // Steer toward its place in the field, with a slow swirl around the middle.
+      const target = centre.clone().add(piece.liftOffset.applyAxisAngle(UP, 0.006));
+      const want = target.sub(c).multiplyScalar(2.6).clampLength(0, 16);
+      const v = piece.body.linvel();
+      piece.body.setLinvel({ x: v.x + (want.x - v.x) * 0.14, y: v.y + (want.y - v.y) * 0.14, z: v.z + (want.z - v.z) * 0.14 }, true);
+      const w = piece.body.angvel();
+      piece.body.setAngvel({ x: w.x * 0.96, y: w.y * 0.96 + 0.01, z: w.z * 0.96 }, true);
+    }
+  }
+
+  /** Let go of everything the lift field holds. Pieces keep the speed they had. */
+  liftEnd() {
+    for (const piece of this.held) piece.body.setGravityScale(1, true);
+    this.held.clear();
   }
 
   /** Keep the loose piece count bounded by fading out the smallest ones. */
