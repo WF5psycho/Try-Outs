@@ -1,5 +1,5 @@
-// Two-hand logic: which hand casts and which one steers, and the "air stick"
-// that turns a closed second hand into a joystick. Pure logic, no browser APIs.
+// Two-hand logic: which hand draws runes and which one steers, and the "air
+// stick" that turns a closed second hand into a joystick. Pure logic, no browser APIs.
 
 const MATCH_DISTANCE = 0.3;   // a hand this close (in image fractions) to a track is the same hand
 const FORGET_AFTER = 0.6;     // seconds a hand may be missing before its track is dropped
@@ -48,37 +48,6 @@ export class HandRoles {
     const mover = this.tracks.find(track => track !== caster && track.landmarks) || null;
     return { caster: caster ? caster.landmarks : null, mover: mover ? mover.landmarks : null };
   }
-}
-
-// Poses that become a two-hand spell when both hands hold them side by side.
-const PAIRED_POSES = new Set(['open', 'point', 'victory', 'horns']);
-const TOGETHER = 3.2;         // hands count as "together" within this many palm lengths of each other
-
-/**
- * The pose the spellbook should see, given both hands' readings.
- * Two hands held close together in the same pose make a paired pose
- * ('both-open', 'both-point', ...). Hands apart never pair, so a steering
- * hand resting in view does not turn single-hand spells into two-hand ones.
- * @param {object} caster gesture reading of the casting hand
- * @param {object|null} mover gesture reading of the other hand
- * @param {number} aspect camera image width / height
- * @returns {{ pose: string, paired: boolean }}
- */
-export function combinedPose(caster, mover, aspect) {
-  if (!mover || caster.pose !== mover.pose || !PAIRED_POSES.has(caster.pose)) return { pose: caster.pose, paired: false };
-  if (!handsTogether(caster, mover, aspect)) return { pose: caster.pose, paired: false };
-  return { pose: 'both-' + caster.pose, paired: true };
-}
-
-/**
- * True when the two hands are held close to each other, whatever their poses.
- * A second hand this close is taking part in a two-hand spell (for example
- * closing to release a singularity), so it should not also steer.
- */
-export function handsTogether(a, b, aspect) {
-  if (!a || !b) return false;
-  const gap = Math.hypot((a.centre.x - b.centre.x) * aspect, a.centre.y - b.centre.y);
-  return gap <= TOGETHER * Math.max(a.palm, b.palm);
 }
 
 const STICK_RANGE = 0.11;     // hand travel (image fractions) for full deflection

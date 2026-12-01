@@ -34,7 +34,6 @@ export class Spells {
     this.orb.add(this.orbLight);
     this.orb.visible = false;
     scene.add(this.orb);
-    this.orbPower = 0;
     this.embers = [];           // in flight: { position, velocity, power, travelled }
 
     // Light and ground ring shared by explosions and strikes.
@@ -77,25 +76,8 @@ export class Spells {
 
   // --- Ember ---------------------------------------------------------------
 
-  /** Show the ember forming in the hand. `anchor` is a world position just in front of the camera. */
-  charge(power, anchor) {
-    this.orbPower = power;
-    this.orb.visible = true;
-    this.orb.position.copy(anchor);
-    this.orb.scale.setScalar(0.018 + power * 0.03);
-    this.orbLight.intensity = 6 + power * 30;
-    this.sfx.charging(power);
-  }
-
-  chargeCancel() {
-    this.orb.visible = this.embers.length > 0;
-    this.orbLight.intensity = 0;
-    this.sfx.stopCharging();
-  }
-
   /** Throw the ember from `origin` along `direction`. */
   launch(power, origin, direction) {
-    this.sfx.stopCharging();
     this.sfx.launch();
     this.embers.push({ position: origin.clone(), velocity: direction.clone().multiplyScalar(42 + power * 26), power, travelled: 0 });
   }
@@ -258,16 +240,13 @@ export class Spells {
         this.embers.splice(i, 1);
       }
     }
-    // One orb mesh: it shows the ember in the hand, or the most recent one in flight.
+    // One orb mesh, drawn on the most recent ember in flight.
     const flying = this.embers[this.embers.length - 1];
+    this.orb.visible = Boolean(flying);
+    this.orbLight.intensity = flying ? 300 + flying.power * 600 : 0;
     if (flying) {
-      this.orb.visible = true;
       this.orb.position.copy(flying.position);
       this.orb.scale.setScalar(0.3 + flying.power * 0.45);
-      this.orbLight.intensity = 300 + flying.power * 600;
-    } else if (this.orbLight.intensity > 100) {
-      this.orb.visible = false;
-      this.orbLight.intensity = 0;
     }
     if (this.orb.visible) this.orb.children[1].scale.setScalar(1.9 + Math.sin(performance.now() * 0.02) * 0.25);
 
@@ -310,7 +289,7 @@ export class Spells {
   clear() {
     this.liftEnd();
     this.embers.length = 0;
-    this.chargeCancel();
     this.orb.visible = false;
+    this.orbLight.intensity = 0;
   }
 }

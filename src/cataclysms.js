@@ -1,11 +1,15 @@
 // The big spells: Singularity (a black hole), Meteor, Tempest (a lightning
-// storm), Rapture (everything falls upward) and Lance (a beam from the sky).
+// storm), Rapture (everything falls upward), Lance (a beam from the sky),
+// Tornado, Supernova, Dragon (a strafing run) and Quake.
 // Each one is a short timeline that drives the physics in pieces.js and its
 // own visuals.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const METEOR_MODEL = new URL('../assets/models/meteor.glb', import.meta.url).href;
+const DRAGON_MODEL = new URL('../assets/models/dragon.glb', import.meta.url).href;
+// Which way the dragon model's head points in its own space, as a turn about Y from +Z.
+const DRAGON_HEADING = 0;
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 
 const additive = (colour, opacity) => new THREE.MeshBasicMaterial({
@@ -39,7 +43,7 @@ export class Cataclysms {
     this.hole.add(this.holeHalo, this.holeCore, this.holeDisc, this.holeLight);
     this.hole.visible = false;
     scene.add(this.hole);
-    this.singularity = null;     // { stage: 'gather'|'fly'|'open'|'collapse', ... }
+    this.singularity = null;     // { stage: 'fly'|'open'|'collapse', ... }
 
     // --- Meteor: the generated rock model inside a fiery shell. A plain rock stands in until it loads.
     this.meteorBody = new THREE.Group();
@@ -89,32 +93,61 @@ export class Cataclysms {
     this.beam.visible = false;
     scene.add(this.beam);
     this.lance = null;           // { point, tick }
+
+    // --- Tornado: a funnel of rings, wider toward the top, each turning at its own speed.
+    this.funnel = new THREE.Group();
+    for (let i = 0; i < 12; i++) {
+      const k = i / 11, radius = 1.2 + k * k * 8.5;
+      const ring = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 1.12, radius, 3.4, 20, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#8f8578', transparent: true, opacity: 0.34 + 0.2 * (1 - k), depthWrite: false, side: THREE.DoubleSide, fog: false }),
+      );
+      ring.position.y = 1.7 + i * 3.2;
+      ring.userData = { spin: 3 + (1 - k) * 5, sway: i * 0.7 };
+      this.funnel.add(ring);
+    }
+    this.funnel.visible = false;
+    scene.add(this.funnel);
+    this.tornado = null;         // { position, heading, left }
+
+    // --- Supernova: a star that swells, then a shell of light racing outward.
+    this.star = new THREE.Group();
+    this.star.add(
+      new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false })),
+      new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 16), additive('#ffe08a', 0.55)),
+      new THREE.Mesh(new THREE.SphereGeometry(2.6, 24, 16), additive('#ff8a3c', 0.22)),
+    );
+    this.starLight = new THREE.PointLight('#fff0c8', 0, 400, 1.2);
+    this.star.add(this.starLight);
+    this.star.visible = false;
+    this.shell = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), additive('#fff2d0', 0.8));
+    this.shell.visible = false;
+    scene.add(this.star, this.shell);
+    this.nova = null;            // { centre, t, blown }
+
+    // --- Dragon: the generated model, or a plain dart shape until it loads.
+    this.dragonBody = new THREE.Group();
+    const dart = new THREE.Mesh(new THREE.ConeGeometry(0.25, 1, 5).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#7a1f1f', flatShading: true }));
+    this.dragonBody.add(dart);
+    new GLTFLoader().load(DRAGON_MODEL, (gltf) => {
+      gltf.scene.rotation.y = DRAGON_HEADING;
+      gltf.scene.traverse((node) => { if (node.isMesh) node.castShadow = true; });
+      this.dragonBody.remove(dart);
+      this.dragonBody.add(gltf.scene);
+    }, undefined, (error) => console.warn('Dragon model failed to load; using a plain shape.', error));
+    this.dragonBody.scale.setScalar(26);
+    this.dragonBody.visible = false;
+    scene.add(this.dragonBody);
+    this.dragon = null;          // { from, to, target, t, breath }
+
+    // --- Quake.
+    this.quake = null;           // { centre, radius }
   }
 
   // --- Singularity -----------------------------------------------------------
 
-  /** Show it forming between the hands. `anchor` is a world position just in front of the camera. */
-  gather(power, anchor) {
-    if (!this.singularity || this.singularity.stage !== 'gather') this.singularity = { stage: 'gather' };
-    this.hole.visible = true;
-    this.hole.position.copy(anchor);
-    this.hole.scale.setScalar(0.012 + power * 0.03);
-    this.holeLight.intensity = 4 + power * 14;
-    this.sfx.charging(power * 0.5);
-  }
-
-  gatherCancel() {
-    if (this.singularity && this.singularity.stage === 'gather') {
-      this.singularity = null;
-      this.hole.visible = false;
-      this.holeLight.intensity = 0;
-    }
-    this.sfx.stopCharging();
-  }
-
   /** Send it from `origin` to wherever the ray along `direction` lands, where it opens. */
   releaseSingularity(power, origin, direction) {
-    this.sfx.stopCharging();
     this.sfx.launch();
     const { point } = this.spells.aimPoint(origin, direction, 55);
     const target = point.clone();
@@ -186,12 +219,65 @@ export class Cataclysms {
     this.sfx.loop('beam', false);
   }
 
+  // --- Tornado ---------------------------------------------------------------
+
+  callTornado(origin, direction) {
+    const { point } = this.spells.aimPoint(origin, direction, 40);
+    // It wanders off away from the caster.
+    const away = new THREE.Vector3(point.x - origin.x, 0, point.z - origin.z).normalize();
+    this.tornado = { position: point.clone().setY(0), heading: Math.atan2(away.z, away.x), left: 8 };
+    this.funnel.visible = true;
+    if (!this.sfx.loop('tornado', true, 0.8)) this.sfx.lifting(true);
+  }
+
+  // --- Supernova -------------------------------------------------------------
+
+  callSupernova(origin, direction) {
+    const { point } = this.spells.aimPoint(origin, direction, 60);
+    this.nova = { centre: point.clone().setY(Math.max(point.y, 0) + 26), t: 0, blown: false };
+    this.star.visible = true;
+    this.sfx.play('supernova', 1);
+  }
+
+  // --- Dragon ----------------------------------------------------------------
+
+  callDragon(origin, direction) {
+    const { point } = this.spells.aimPoint(origin, direction, 60);
+    const target = point.clone().setY(0);
+    // It crosses the player's view from one side to the other, over the target.
+    const across = new THREE.Vector3(-(target.z - origin.z), 0, target.x - origin.x).normalize();
+    if (Math.random() < 0.5) across.negate();
+    const height = 20;
+    this.dragon = {
+      target, t: 0, breath: 0,
+      from: target.clone().addScaledVector(across, -150).setY(height + 14),
+      to: target.clone().addScaledVector(across, 150).setY(height + 14),
+      low: height,
+    };
+    this.dragonBody.visible = true;
+    this.sfx.play('dragon', 1);
+  }
+
+  // --- Quake -----------------------------------------------------------------
+
+  callQuake(origin, direction) {
+    const { point } = this.spells.aimPoint(origin, direction, 30);
+    this.quake = { centre: point.clone().setY(0), radius: 0 };
+    if (!this.sfx.play('quake', 1)) this.sfx.boom(0.8, 1);
+    this.shake(1.2);
+    this.impact('light', this.quake.centre);
+  }
+
   // --- Per frame -------------------------------------------------------------
 
   /** @param {number} dt real seconds @param {number} gameDt seconds scaled by slow motion and stasis */
   update(dt, gameDt) {
     this.updateSingularity(dt, gameDt);
     this.updateMeteors(gameDt);
+    this.updateTornado(gameDt);
+    this.updateSupernova(dt, gameDt);
+    this.updateDragon(gameDt);
+    this.updateQuake(gameDt);
 
     for (let i = this.strikes.length - 1; i >= 0; i--) {
       const strike = this.strikes[i];
@@ -241,7 +327,7 @@ export class Cataclysms {
 
   updateSingularity(dt, gameDt) {
     const s = this.singularity;
-    if (!s || s.stage === 'gather') return;
+    if (!s) return;
     const now = performance.now();
     this.holeDisc.rotation.z = now * 0.004;
 
@@ -341,9 +427,125 @@ export class Cataclysms {
     }
   }
 
+  updateTornado(gameDt) {
+    const t = this.tornado;
+    if (!t) return;
+    t.left -= gameDt;
+    // A slow, weaving path.
+    t.heading += Math.sin(performance.now() * 0.0011) * 0.6 * gameDt;
+    t.position.x += Math.cos(t.heading) * 4.5 * gameDt;
+    t.position.z += Math.sin(t.heading) * 4.5 * gameDt;
+    this.pieces.twister(t.position, 13, gameDt);
+
+    const now = performance.now() * 0.001;
+    this.funnel.position.copy(t.position);
+    for (const ring of this.funnel.children) {
+      ring.rotation.y = now * ring.userData.spin;
+      // The funnel leans and snakes as it goes.
+      ring.position.x = Math.sin(now * 1.7 + ring.userData.sway) * ring.position.y * 0.07;
+      ring.position.z = Math.cos(now * 1.3 + ring.userData.sway) * ring.position.y * 0.07;
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2, r = 1 + Math.random() * 9, y = Math.random() * 30;
+      this.particles.spawn(t.position.x + Math.cos(a) * r, y, t.position.z + Math.sin(a) * r, -Math.sin(a) * 14, 5 + Math.random() * 5, Math.cos(a) * 14,
+        { life: 0.7 + Math.random() * 0.6, size: 0.7 + Math.random() * 1.1, color: [0.5, 0.45, 0.4], grow: 0.8 });
+    }
+    this.shake(0.3 * this.spells.nearness(t.position, 90));
+    if (t.left <= 0) {
+      this.tornado = null;
+      this.funnel.visible = false;
+      this.sfx.loop('tornado', false);
+      this.sfx.lifting(false);
+    }
+  }
+
+  updateSupernova(dt, gameDt) {
+    const n = this.nova;
+    if (!n) return;
+    n.t += gameDt;
+    const swell = 1.7;           // seconds the star takes to swell before it blows
+    if (!n.blown) {
+      const k = Math.min(n.t / swell, 1);
+      this.star.position.copy(n.centre);
+      this.star.scale.setScalar(0.3 + k * k * 4.2 + Math.sin(performance.now() * 0.05) * 0.12 * k);
+      this.starLight.intensity = 400 + k * 9000;
+      // Light falling into it.
+      for (let i = 0; i < 5; i++) {
+        const dir = new THREE.Vector3().randomDirection(), r = 14 + Math.random() * 16;
+        const p = n.centre.clone().addScaledVector(dir, r);
+        this.particles.spawn(p.x, Math.max(p.y, 0.2), p.z, -dir.x * r * 1.6, -dir.y * r * 1.6, -dir.z * r * 1.6,
+          { life: 0.55, size: 0.2 + Math.random() * 0.25, color: [1, 0.9, 0.6], glow: 1 });
+      }
+      this.shake(0.15 + 0.35 * k);
+      if (k < 1) return;
+
+      n.blown = true; n.t = 0;
+      this.star.visible = false;
+      this.starLight.intensity = 0;
+      this.shell.visible = true;
+      this.shell.position.copy(n.centre);
+      const ground = n.centre.clone().setY(0.5);
+      this.pieces.blast(ground, 46, 22, { breakRadius: 16, cuts: 2, lift: 0.4, maxBreak: 30 });
+      this.particles.fireBurst(n.centre, 2.2);
+      this.particles.fireBurst(ground, 1.6);
+      this.spells.burst(ground, '#fff0c8', 12000, 1.1, 60, '#ffd27a');
+      this.shake(1.6);
+      this.flash(1, '#ffffff');
+      this.impact('heavy', n.centre);
+      return;
+    }
+    // The shell of light races outward and thins.
+    const k = Math.min(n.t / 0.9, 1);
+    this.shell.scale.setScalar(2 + k * 70);
+    this.shell.material.opacity = 0.8 * (1 - k) * (1 - k);
+    if (k >= 1) { this.shell.visible = false; this.nova = null; }
+  }
+
+  updateDragon(gameDt) {
+    const d = this.dragon;
+    if (!d) return;
+    d.t += gameDt / 4.4;
+    const k = Math.min(d.t, 1);
+    const position = d.from.clone().lerp(d.to, k);
+    // It swoops: lowest over the target.
+    position.y = d.low + 14 * Math.pow(Math.abs(k - 0.5) * 2, 1.6);
+    const heading = d.to.clone().sub(d.from).setY(0).normalize();
+    this.dragonBody.position.copy(position);
+    this.dragonBody.rotation.set(0, Math.atan2(heading.x, heading.z), Math.sin(performance.now() * 0.004) * 0.12);
+
+    // Fire, all along the pass over the target.
+    d.breath -= gameDt;
+    if (Math.abs(k - 0.5) < 0.19 && d.breath <= 0) {
+      d.breath = 0.11;
+      const mouth = position.clone().addScaledVector(heading, 10).setY(position.y - 2);
+      // Aim a little ahead of itself, scattered across the path.
+      const side = new THREE.Vector3(-heading.z, 0, heading.x);
+      const at = position.clone().addScaledVector(heading, 16 + Math.random() * 8).addScaledVector(side, (Math.random() - 0.5) * 12).setY(0);
+      this.spells.launch(0.45 + Math.random() * 0.3, mouth, at.sub(mouth).normalize());
+    }
+    if (k >= 1) { this.dragon = null; this.dragonBody.visible = false; }
+  }
+
+  updateQuake(gameDt) {
+    const q = this.quake;
+    if (!q) return;
+    const before = q.radius;
+    q.radius += 38 * gameDt;
+    this.pieces.shockRing(q.centre, before, q.radius, 8.5);
+    // Dust thrown up along the front.
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const x = q.centre.x + Math.cos(a) * q.radius, z = q.centre.z + Math.sin(a) * q.radius;
+      this.particles.spawn(x, 0.2, z, Math.cos(a) * 5, 2 + Math.random() * 5, Math.sin(a) * 5,
+        { life: 0.9 + Math.random() * 0.8, size: 1 + Math.random() * 1.6, color: [0.5, 0.4, 0.33], grow: 1.4 });
+    }
+    this.shake(0.9 * this.spells.nearness(q.centre, 140));
+    if (before < 2) this.spells.burst(q.centre.clone().setY(0.3), '#ffd9a0', 1500, 1.5, 58, '#d9b98a');
+    if (q.radius >= 58) this.quake = null;
+  }
+
   /** Stop everything in progress (used when the world is rebuilt). */
   clear() {
-    this.gatherCancel();
     if (this.singularity) this.pieces.vortexEnd();
     this.singularity = null;
     this.hole.visible = false;
@@ -355,5 +557,14 @@ export class Cataclysms {
     if (this.rapture) this.pieces.raptureEnd();
     this.rapture = null;
     this.lanceEnd();
+    if (this.tornado) { this.sfx.loop('tornado', false); this.sfx.lifting(false); }
+    this.tornado = null;
+    this.funnel.visible = false;
+    this.nova = null;
+    this.star.visible = this.shell.visible = false;
+    this.starLight.intensity = 0;
+    this.dragon = null;
+    this.dragonBody.visible = false;
+    this.quake = null;
   }
 }

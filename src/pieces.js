@@ -526,6 +526,58 @@ export class Pieces {
     this.floating.clear();
   }
 
+  /**
+   * A tornado: tears loose what stands in its core and whirls everything
+   * within `radius` around the vertical line through `centre`, up and outward.
+   * Call every frame it is turning.
+   */
+  twister(centre, radius, dt) {
+    if (dt <= 0) return;
+    for (const piece of this.list) {
+      if (piece.rise !== null || piece.fade !== null) continue;
+      const c = this.centreOf(piece);
+      const dx = c.x - centre.x, dz = c.z - centre.z, flat = Math.hypot(dx, dz);
+      if (flat > radius || c.y > 60) continue;
+      if (piece.fixed) {
+        if (flat < radius * 0.45) this.releaseAbove(piece.building, c.y - 0.05);
+        if (piece.fixed) continue;
+      }
+      // Round the axis, inward low down and outward higher up, and always upward.
+      const nx = flat > 0.01 ? dx / flat : 1, nz = flat > 0.01 ? dz / flat : 0;
+      const grip = 1 - flat / radius, spin = 17 * (0.35 + grip), lift = 9 * (0.4 + grip);
+      const drift = c.y < 14 ? -5 : 4;
+      const want = { x: -nz * spin + nx * drift, y: c.y < 34 ? lift : -2, z: nx * spin + nz * drift };
+      const v = piece.body.linvel(), k = Math.min(1, dt * 3.2);
+      piece.body.setLinvel({ x: v.x + (want.x - v.x) * k, y: v.y + (want.y - v.y) * k, z: v.z + (want.z - v.z) * k }, true);
+    }
+  }
+
+  /**
+   * An expanding shock front: everything between `inner` and `outer` metres
+   * from `centre` is shaken loose and thrown up and outward.
+   * @returns {number} how many pieces it threw
+   */
+  shockRing(centre, inner, outer, kick) {
+    const hit = new Set();
+    for (const piece of this.list) {
+      if (!piece.fixed || piece.rise !== null) continue;
+      const c = this.centreOf(piece, tmpV), flat = Math.hypot(c.x - centre.x, c.z - centre.z);
+      if (flat >= inner && flat < outer) hit.add(piece.building);
+    }
+    for (const building of hit) this.releaseAbove(building, -Infinity);
+    let thrown = 0;
+    for (const piece of this.list) {
+      if (piece.fixed || piece.fade !== null) continue;
+      const c = this.centreOf(piece, tmpV), dx = c.x - centre.x, dz = c.z - centre.z, flat = Math.hypot(dx, dz);
+      if (flat < inner || flat >= outer || c.y > 30) continue;
+      const v = piece.body.linvel(), out = kick * 0.35 / Math.max(flat, 1);
+      piece.body.setLinvel({ x: v.x + dx * out, y: Math.max(v.y, 0) + kick * (0.6 + Math.random() * 0.6), z: v.z + dz * out }, true);
+      piece.body.setAngvel({ x: (Math.random() - 0.5) * 3, y: (Math.random() - 0.5) * 3, z: (Math.random() - 0.5) * 3 }, true);
+      thrown++;
+    }
+    return thrown;
+  }
+
   /** Keep the loose piece count bounded by fading out the smallest ones. */
   trim() {
     const loose = this.list.filter(p => !p.fixed && p.fade === null);

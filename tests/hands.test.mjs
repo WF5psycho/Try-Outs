@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HandRoles, AirStick, combinedPose, handsTogether } from '../src/hands.js';
+import { HandRoles, AirStick } from '../src/hands.js';
 
 const DT = 1 / 30;
 const handAt = (x, y, tag) => { const lm = Array.from({ length: 21 }, () => ({ x, y, z: 0 })); lm.tag = tag; return lm; };
@@ -66,29 +66,4 @@ test('air stick: grab with a fist, push to steer, open to let go', () => {
   stick.update(fist(0.6, 0.6), DT);
   stick.update(null, DT);                                                             // hand left the frame
   assert.equal(stick.active, false);
-});
-
-test('two hands pair up only when close together and in the same pose', () => {
-  const reading = (pose, x) => ({ pose, palm: 0.1, centre: { x, y: 0.5 } });
-  assert.deepEqual(combinedPose(reading('open', 0.4), reading('open', 0.6), 1), { pose: 'both-open', paired: true });
-  assert.deepEqual(combinedPose(reading('point', 0.45), reading('point', 0.6), 1), { pose: 'both-point', paired: true });
-  // Shoulder width apart: the second hand is just resting in view.
-  assert.deepEqual(combinedPose(reading('open', 0.2), reading('open', 0.8), 1), { pose: 'open', paired: false });
-  // Different poses, a pose with no two-hand spell, or no second hand.
-  assert.equal(combinedPose(reading('open', 0.4), reading('fist', 0.6), 1).pose, 'open');
-  assert.equal(combinedPose(reading('fist', 0.4), reading('fist', 0.6), 1).pose, 'fist');
-  assert.equal(combinedPose(reading('victory', 0.4), null, 1).pose, 'victory');
-  // Distance is measured in palm lengths, so it holds at any distance from the camera.
-  const far = (pose, x) => ({ pose, palm: 0.04, centre: { x, y: 0.5 } });
-  assert.equal(combinedPose(far('open', 0.46), far('open', 0.54), 1).paired, true);
-  assert.equal(combinedPose(far('open', 0.4), far('open', 0.6), 1).paired, false);
-});
-
-test('hands close together count as together in any pose, so the second one does not steer', () => {
-  const reading = (pose, x) => ({ pose, palm: 0.1, centre: { x, y: 0.5 } });
-  // Both fists side by side: the moment a singularity is released. Not a paired pose, but still together.
-  assert.equal(combinedPose(reading('fist', 0.4), reading('fist', 0.6), 1).paired, false);
-  assert.equal(handsTogether(reading('fist', 0.4), reading('fist', 0.6), 1), true);
-  assert.equal(handsTogether(reading('open', 0.2), reading('fist', 0.8), 1), false);
-  assert.equal(handsTogether(reading('open', 0.2), null, 1), false);
 });

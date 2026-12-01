@@ -1,8 +1,8 @@
-// Sunder: walk a field of stone monuments and take them apart with spells
-// cast by hand gestures. This file wires input (webcam hands, pointer,
+// Sunder: walk a medieval town and take it apart with spells cast by drawing
+// runes in the air. This file wires input (webcam hands and face, pointer,
 // keyboard) to the spellbook and the player, and runs the frame loop.
 import * as THREE from 'three';
-import { createEnvironment } from './world.js';
+import { createEnvironment, ARENA } from './world.js';
 import { Pieces } from './pieces.js';
 import { Player } from './player.js';
 import { Spells } from './spells.js';
@@ -13,56 +13,53 @@ import { Sfx } from './audio.js';
 import { HandTracker } from './tracker.js';
 import { Hand3D } from './hand3d.js';
 import { GestureReader, OneEuro, BONES, cursorFromHand } from './gestures.js';
-import { HandRoles, AirStick, combinedPose, handsTogether } from './hands.js';
+import { HandRoles, AirStick } from './hands.js';
 import { HeadLook } from './gaze.js';
-import { Progress } from './progress.js';
-import { ARENA } from './world.js';
-import { Spellbook, Phase } from './spellbook.js';
+import { Progress, COSTS, DRAINS } from './progress.js';
+import { Spellbook, Phase, SPELL_RUNES } from './spellbook.js';
+import { RUNE_OUTLINES } from './runes.js';
 
 const $ = (id) => document.getElementById(id);
 
-// Castable with the pointer, in key order 1-9 then 0. Mend has its own button.
-const SPELLS = ['sunder', 'ember', 'lift', 'storm', 'meteor', 'stasis', 'singularity', 'lance', 'rapture', 'tempest'];
+// The spells, in action-bar order. `key` casts the spell at the cursor without drawing its rune.
+const SPELLS = [
+  { id: 'sunder', name: 'Sunder', key: 'Digit1', colour: '255, 179, 71', does: 'cuts along the line' },
+  { id: 'ember', name: 'Ember', key: 'Digit2', colour: '255, 122, 46', does: 'a fireball; draw it bigger for a bigger one' },
+  { id: 'lift', name: 'Lift', key: 'Digit3', colour: '94, 234, 212', does: 'carries stone with your hand; pinch to drop' },
+  { id: 'lance', name: 'Lance', key: 'Digit4', colour: '255, 226, 138', does: 'a beam from the sky that follows your hand' },
+  { id: 'meteor', name: 'Meteor', key: 'Digit5', colour: '255, 106, 46', does: 'a meteor falls there' },
+  { id: 'tempest', name: 'Tempest', key: 'Digit6', colour: '160, 200, 255', does: 'a lightning storm' },
+  { id: 'singularity', name: 'Singularity', key: 'Digit7', colour: '165, 107, 255', does: 'a black hole; a bigger circle makes a bigger one' },
+  { id: 'tornado', name: 'Tornado', key: 'Digit8', colour: '210, 200, 185', does: 'a tornado that wanders off' },
+  { id: 'dragon', name: 'Dragon', key: 'Digit9', colour: '255, 90, 60', does: 'a dragon strafes it with fire' },
+  { id: 'supernova', name: 'Supernova', key: 'Digit0', colour: '255, 240, 200', does: 'a star swells and explodes' },
+  { id: 'stasis', name: 'Stasis', key: 'KeyT', colour: '188, 214, 255', does: 'stops time for six seconds' },
+  { id: 'rapture', name: 'Rapture', key: 'KeyG', colour: '94, 234, 212', does: 'everything falls upward' },
+  { id: 'quake', name: 'Quake', key: 'KeyB', colour: '217, 185, 138', does: 'an earthquake spreads outward' },
+  { id: 'mend', name: 'Mend', key: 'KeyR', colour: '94, 234, 212', does: 'rebuilds everything' },
+];
+const SPELL = Object.fromEntries(SPELLS.map(spell => [spell.id, spell]));
+const keyLabel = (code) => code.replace('Digit', '').replace('Key', '');
 
-const HAND_PROMPTS = {
-  [Phase.NO_HAND]: 'Raise a hand in front of the camera',
-  [Phase.READY]: 'Make a sign to cast  ·  two hands together for the big ones  ·  ? for the list',
-  [Phase.ARMED]: 'Pinch where the cut begins',
-  [Phase.DRAWING]: 'Drag across the stone, then let go',
-  [Phase.CHARGING]: 'Close your hand to throw',
-  [Phase.LIFTING]: 'Move your hand to carry, drop the sign to let go',
-  [Phase.GATHERING]: 'Close both hands to release the singularity',
-  [Phase.BEAMING]: 'Sweep the beam across the stone',
-};
-const POINTER_PROMPTS = {
-  sunder: 'Press and drag across a monument',
-  ember: 'Hold to charge, release to throw',
-  lift: 'Hold on some stone and move to carry it',
-  storm: 'Click where lightning should strike',
-  meteor: 'Click where the meteor should land',
-  stasis: 'Click to stop time for the stone',
-  singularity: 'Hold to gather a black hole, release to open it there',
-  lance: 'Hold and sweep the beam across the stone',
-  rapture: 'Click to make everything there fall upward',
-  tempest: 'Click to call a lightning storm',
-};
-// What the pointer stands in for, per selected spell: [pose while pressed, pose on release, pose otherwise].
-const POINTER_POSES = {
-  sunder: ['pinch', 'point', 'point'],
-  ember: ['open', 'fist', 'other'],
-  lift: ['victory', 'other', 'other'],
-  storm: ['horns', 'other', 'other'],
-  meteor: ['three', 'other', 'other'],
-  stasis: ['pinky', 'other', 'other'],
-  singularity: ['both-open', 'fist', 'other'],
-  lance: ['both-point', 'other', 'other'],
-  rapture: ['both-victory', 'other', 'other'],
-  tempest: ['both-horns', 'other', 'other'],
+const PROMPTS = {
+  hand: {
+    [Phase.NO_HAND]: 'Raise a hand in front of the camera',
+    [Phase.READY]: 'Pinch and draw a rune',
+    [Phase.DRAWING]: 'Let go to cast',
+    [Phase.COOLDOWN]: 'Pinch and draw a rune',
+  },
+  pointer: {
+    [Phase.NO_HAND]: 'Press and draw a rune',
+    [Phase.READY]: 'Press and draw a rune',
+    [Phase.DRAWING]: 'Let go to cast',
+    [Phase.COOLDOWN]: 'Press and draw a rune',
+  },
+  channel: { lift: 'Move to carry it, then pinch or click to drop', lance: 'Sweep the beam across the town' },
 };
 
-const MIN_CUT = 0.09;          // shortest line that casts, as a fraction of the smaller screen side
+const MIN_RUNE = 0.07;         // smallest stroke that counts as a rune, as a fraction of the smaller screen side
 const EDGE_LOOK = 0.7;         // the view turns once the hand cursor passes this fraction of the half-screen
-const HAND_DEPTH = 0.75;       // metres in front of the eye where an ember forms
+const HAND_DEPTH = 0.75;       // metres in front of the eye where spells leave the hand
 const STASIS_TIME = 6;         // seconds a stasis holds the stone still
 const BASE_PITCH = 0.1;        // resting view tilt, radians
 
@@ -130,15 +127,21 @@ function ray(px, py) {
 /** A point just in front of the eye, under a screen pixel: where the casting hand "is" in the world. */
 const handPoint = (px, py) => camera.position.clone().addScaledVector(ray(px, py), HAND_DEPTH);
 
+/** Screen pixel of a world position. */
+function screenOf(point) {
+  const p = point.clone().project(camera);
+  return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight };
+}
+
 // --- Input: pointer, keyboard, on-screen stick -----------------------------
 
-// `pressed` latches a press until a frame has seen it, so a click shorter than one frame still casts.
-const pointer = { x: 0, y: 0, down: false, pressed: false, wasDown: false, lastSeen: -Infinity, looking: false };
+// `pressed` latches a press until a frame has seen it, so a click shorter than one frame still registers.
+// `trail` collects every position while the button is down: a fast stroke moves many times per frame.
+const pointer = { x: 0, y: 0, down: false, pressed: false, lastSeen: -Infinity, looking: false, trail: [] };
 const keys = new Set();
 const stick = { forward: 0, turn: 0 };
 let mode = null;               // 'hand' or 'pointer' once the game has started
 let inputKind = 'pointer';     // which source drove the most recent frame
-let selected = 'sunder';       // spell the pointer casts
 
 const canvas = $('scene');
 canvas.addEventListener('pointerdown', (e) => {
@@ -146,7 +149,7 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   if (e.button === 2) { pointer.looking = true; return; }
   if (e.button !== 0) return;
-  Object.assign(pointer, { x: e.clientX, y: e.clientY, down: true, pressed: true, lastSeen: performance.now() });
+  Object.assign(pointer, { x: e.clientX, y: e.clientY, down: true, pressed: true, lastSeen: performance.now(), trail: [{ x: e.clientX, y: e.clientY }] });
 });
 canvas.addEventListener('pointermove', (e) => {
   if (pointer.looking && player) {
@@ -156,6 +159,7 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   Object.assign(pointer, { x: e.clientX, y: e.clientY, lastSeen: performance.now() });
+  if (pointer.down) pointer.trail.push({ x: e.clientX, y: e.clientY });
 });
 const pointerUp = (e) => { if (e.button === 2) pointer.looking = false; else pointer.down = false; };
 canvas.addEventListener('pointerup', pointerUp);
@@ -185,11 +189,10 @@ stickEl.addEventListener('pointercancel', stickRelease);
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (!mode || e.repeat) return;
-  if (e.code === 'KeyR') book.mend();
   if (e.code === 'KeyM') toggleSound();
   if (e.code === 'KeyC') headLook.recenter();
-  const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].indexOf(e.code);
-  if (digit >= 0) select(SPELLS[digit]);
+  const spell = SPELLS.find(s => s.key === e.code);
+  if (spell) book.castDirect(spell.id);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -202,22 +205,15 @@ function readInput(nowMs, dt) {
   const aspect = tracker.aspect;
   const mover = hands.mover ? moverReader.read(hands.mover, aspect) : null;
   if (!hands.mover) moverReader.reset();
-  const caster = hands.caster ? casterReader.read(hands.caster, aspect) : null;
-  // Two hands close together in the same pose cast as one; then the second hand is not steering.
-  const combined = caster ? combinedPose(caster, mover, aspect) : null;
-  const steer = airStick.update(handsTogether(caster, mover, aspect) ? null : mover, dt);
+  const steer = airStick.update(mover, dt);
   const extra = { steer, moverLandmarks: hands.mover };
 
-  if (caster) {
-    let { u, v } = cursorFromHand(caster);
-    if (combined.paired) {
-      // A two-hand spell aims from between the hands.
-      const other = cursorFromHand(mover);
-      u = (u + other.u) / 2; v = (v + other.v) / 2;
-    }
+  if (hands.caster) {
+    const g = casterReader.read(hands.caster, aspect);
+    const { u, v } = cursorFromHand(g);
     inputKind = 'hand';
     return {
-      present: true, kind: 'hand', landmarks: hands.caster, pose: combined.pose, handPose: caster.pose,
+      present: true, kind: 'hand', landmarks: hands.caster, pose: g.pose, pen: g.pose === 'pinch',
       x: filterX.filter(u * window.innerWidth, dt), y: filterY.filter(v * window.innerHeight, dt), ...extra,
     };
   }
@@ -225,28 +221,28 @@ function readInput(nowMs, dt) {
 
   const down = pointer.down || pointer.pressed;
   pointer.pressed = false;
-  const active = down || pointer.wasDown || nowMs - pointer.lastSeen < 2500;
+  const active = down || nowMs - pointer.lastSeen < 2500 || book.phase === Phase.DRAWING || book.phase === Phase.CHANNELING;
   // With a webcam running, a resting mouse should not hold the hand prompts back.
   if (mode === 'hand' && !active) {
     inputKind = 'hand';
     return { present: false, kind: 'hand', landmarks: null, ...extra };
   }
   inputKind = 'pointer';
-  const [pressed, released, idle] = POINTER_POSES[selected];
-  const pose = down ? pressed : pointer.wasDown ? released : idle;
-  pointer.wasDown = down;
-  return { present: active, kind: 'pointer', landmarks: null, pose, x: pointer.x, y: pointer.y, ...extra };
+  const path = pointer.trail;
+  pointer.trail = [];
+  return { present: active, kind: 'pointer', landmarks: null, pen: down, path, x: pointer.x, y: pointer.y, ...extra };
 }
 
-// --- Spells ----------------------------------------------------------------
+// --- Effects shared by the spells ------------------------------------------
 
 const view = {
   slowmo: 0, hitstop: 0, shake: 0, flash: 0,
   stasis: 0,                    // seconds of stopped time left
   frames: [], frameTime: 0,     // impact frames still to show, and seconds into the current one
   cosmos: null,                 // { t, bearing } while the universe is showing
+  gaze: null,                   // latest head-tracking output
 };
-const stats = { cuts: 0, embers: 0, strikes: 0, lifts: 0, mends: 0, meteors: 0, stases: 0, singularities: 0, lances: 0, raptures: 0, tempests: 0, universes: 0 };
+const stats = Object.fromEntries([...SPELLS.map(spell => [spell.id, 0]), ['hits', 0], ['universes', 0], ['fizzles', 0]]);
 let mendFx = 0;
 let freedCounted = 0;          // pieces.freed already turned into experience
 
@@ -255,12 +251,6 @@ function flash(amount, colour = '#fff3d6') {
   if (amount <= view.flash) return;
   view.flash = amount;
   $('flash').style.background = colour;
-}
-
-/** Screen pixel of a world position. */
-function screenOf(point) {
-  const p = point.clone().project(camera);
-  return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight };
 }
 
 /** A hit that deserves impact frames: a freeze, a few stylised frames, and speed lines toward it. */
@@ -283,138 +273,126 @@ function showUniverse(centre) {
   if (!sfx.play('universe', 1)) sfx.boom(1, 1);
 }
 
-// What a spell event costs when it actually goes off.
-const PAID_ON = {
-  cut: 'sunder', launch: 'ember', 'lift-start': 'lift', strike: 'storm', meteor: 'meteor', stasis: 'stasis',
-  tempest: 'tempest', rapture: 'rapture', singularity: 'singularity', 'lance-start': 'lance',
+// --- Casting ---------------------------------------------------------------
+
+/** How strong a size-dependent spell is, from how big its rune was drawn: 0..1. */
+const powerOf = (rune, least) => THREE.MathUtils.clamp(rune.size / (0.5 * Math.min(window.innerWidth, window.innerHeight)), least, 1);
+
+/** What each spell does when its rune is cast. `at` is the rune's centre on screen. */
+const CAST = {
+  sunder(rune) {
+    const cuts = pieces.cut(camera.position.clone(), ray(rune.start.x, rune.start.y), ray(rune.end.x, rune.end.y));
+    const hit = cuts.length > 0;
+    for (const p of cuts) particles.cutBurst(p);
+    overlay.flash(rune.start.x, rune.start.y, rune.end.x, rune.end.y, hit);
+    sfx.slash(hit);
+    if (!hit) return;
+    stats.hits++;
+    view.slowmo = 0.7; view.shake = 1;
+    flash(0.55);
+    impact('light', cuts[0]);
+  },
+  ember: (rune, at) => spells.launch(powerOf(rune, 0.4), handPoint(at.x, at.y), ray(at.x, at.y)),
+  lift: (rune, at) => spells.liftStart(camera.position, ray(at.x, at.y)),
+  lance: (rune, at) => cataclysms.lanceStart(camera.position, ray(at.x, at.y)),
+  meteor: (rune, at) => cataclysms.callMeteor(camera.position, ray(at.x, at.y)),
+  tempest: (rune, at) => cataclysms.callTempest(camera.position, ray(at.x, at.y)),
+  singularity: (rune, at) => cataclysms.releaseSingularity(powerOf(rune, 0.5), handPoint(at.x, at.y), ray(at.x, at.y)),
+  tornado: (rune, at) => cataclysms.callTornado(camera.position, ray(at.x, at.y)),
+  dragon: (rune, at) => cataclysms.callDragon(camera.position, ray(at.x, at.y)),
+  supernova: (rune, at) => cataclysms.callSupernova(camera.position, ray(at.x, at.y)),
+  rapture: (rune, at) => cataclysms.callRapture(camera.position, ray(at.x, at.y)),
+  quake: (rune, at) => cataclysms.callQuake(camera.position, ray(at.x, at.y)),
+  stasis() {
+    view.stasis = STASIS_TIME;
+    flash(0.45, '#bcd6ff');
+    if (!sfx.play('stasis', 0.9)) sfx.fizzle();
+  },
+  mend() {
+    spells.clear();
+    cataclysms.clear();
+    view.stasis = 0;
+    pieces.rebuild(true);
+    mendFx = 1.6;
+    sfx.mend();
+    flash(0.25, '#c9fff4');
+  },
 };
 
 const book = new Spellbook({
-  minLength: () => MIN_CUT * Math.min(window.innerWidth, window.innerHeight),
+  minSize: () => MIN_RUNE * Math.min(window.innerWidth, window.innerHeight),
   allow: (spell) => progress.canAfford(spell),
   emit(event, data) {
-    if (PAID_ON[event]) progress.spend(PAID_ON[event]);
     switch (event) {
-      case 'denied':
-        toast(`Not enough mana for ${data.spell[0].toUpperCase()}${data.spell.slice(1)}`);
+      case 'stroke': {
+        const first = data.points[0], last = data.points[data.points.length - 1];
+        const reach = Math.hypot(last.x - first.x, last.y - first.y) / Math.hypot(window.innerWidth, window.innerHeight);
+        sfx.drawing(Math.min(reach * 2 + data.points.length / 200, 1));
+        break;
+      }
+      case 'fizzle':
+        stats.fizzles++;
+        sfx.stopDrawing();
         sfx.fizzle();
+        overlay.stamp(data.points, '150, 150, 160');
+        toast('That is not a rune');
         break;
-      case 'arm':
-        if (inputKind === 'hand') sfx.arm();
+      case 'denied':
+        sfx.stopDrawing();
+        sfx.fizzle();
+        toast(`Not enough mana for ${SPELL[data.spell].name}`);
         break;
-      case 'draw': {
-        const reach = Math.hypot(data.end.x - data.start.x, data.end.y - data.start.y) / Math.hypot(window.innerWidth, window.innerHeight);
-        sfx.drawing(Math.min(reach * 2, 1));
-        break;
-      }
-      case 'idle': sfx.stopDrawing(); break;
-      case 'fizzle': sfx.fizzle(); break;
-      case 'cut': {
-        const { start, end } = data;
-        const cuts = pieces.cut(camera.position.clone(), ray(start.x, start.y), ray(end.x, end.y));
-        const hit = cuts.length > 0;
-        for (const p of cuts) particles.cutBurst(p);
-        overlay.flash(start.x, start.y, end.x, end.y, hit);
-        sfx.slash(hit);
-        if (hit) {
-          stats.cuts++;
-          view.slowmo = 0.7; view.shake = 1;
-          flash(0.55);
-          impact('light', cuts[0]);
-        }
+      case 'cast': {
+        const { spell, rune } = data;
+        sfx.stopDrawing();
+        progress.spend(spell);
+        stats[spell]++;
+        if (rune.points.length) overlay.stamp(rune.points, SPELL[spell].colour, SPELL[spell].name);
+        if (spell !== 'sunder' && spell !== 'mend') sfx.play('rune', 0.5);
+        CAST[spell](rune, rune.centre);
         break;
       }
-      case 'charge': spells.charge(data.power, handPoint(data.x, data.y)); break;
-      case 'charge-cancel': spells.chargeCancel(); break;
-      case 'launch':
-        stats.embers++;
-        spells.launch(data.power, handPoint(data.x, data.y), ray(data.x, data.y));
+      case 'channel':
+        if (data.spell === 'lift') spells.liftAim(camera.position, ray(data.x, data.y));
+        else cataclysms.lanceAim(camera.position, ray(data.x, data.y));
         break;
-      case 'lift-start':
-        stats.lifts++;
-        spells.liftStart(camera.position, ray(data.x, data.y));
-        break;
-      case 'lift': spells.liftAim(camera.position, ray(data.x, data.y)); break;
-      case 'lift-end': spells.liftEnd(); break;
-      case 'strike':
-        stats.strikes++;
-        spells.strike(camera.position, ray(data.x, data.y));
-        break;
-      case 'meteor':
-        stats.meteors++;
-        cataclysms.callMeteor(camera.position, ray(data.x, data.y));
-        break;
-      case 'stasis':
-        stats.stases++;
-        view.stasis = STASIS_TIME;
-        flash(0.45, '#bcd6ff');
-        if (!sfx.play('stasis', 0.9)) sfx.fizzle();
-        break;
-      case 'tempest':
-        stats.tempests++;
-        cataclysms.callTempest(camera.position, ray(data.x, data.y));
-        break;
-      case 'rapture':
-        stats.raptures++;
-        cataclysms.callRapture(camera.position, ray(data.x, data.y));
-        break;
-      case 'gather': cataclysms.gather(data.power, handPoint(data.x, data.y)); break;
-      case 'gather-cancel': cataclysms.gatherCancel(); break;
-      case 'singularity':
-        stats.singularities++;
-        cataclysms.releaseSingularity(data.power, handPoint(data.x, data.y), ray(data.x, data.y));
-        break;
-      case 'lance-start':
-        stats.lances++;
-        cataclysms.lanceStart(camera.position, ray(data.x, data.y));
-        break;
-      case 'lance': cataclysms.lanceAim(camera.position, ray(data.x, data.y)); break;
-      case 'lance-end': cataclysms.lanceEnd(); break;
-      case 'mend':
-        stats.mends++;
-        spells.clear();
-        cataclysms.clear();
-        view.stasis = 0;
-        pieces.rebuild(true);
-        mendFx = 1.6;
-        sfx.mend();
-        flash(0.25, '#c9fff4');
+      case 'channel-end':
+        if (data.spell === 'lift') spells.liftEnd(); else cataclysms.lanceEnd();
         break;
     }
   },
 });
 
-function select(spell) {
-  selected = spell;
-  // Switching spells mid-cast with the pointer drops whatever was held.
-  const holding = [Phase.CHARGING, Phase.LIFTING, Phase.ARMED, Phase.GATHERING, Phase.BEAMING].includes(book.phase);
-  if (inputKind === 'pointer' && holding) {
-    if (book.phase === Phase.CHARGING) spells.chargeCancel();
-    if (book.phase === Phase.LIFTING) spells.liftEnd();
-    if (book.phase === Phase.GATHERING) cataclysms.gatherCancel();
-    if (book.phase === Phase.BEAMING) cataclysms.lanceEnd();
-    book.setPhase(Phase.READY);
-  }
+// --- HUD -------------------------------------------------------------------
+
+/** A rune's outline as an SVG icon. */
+function runeIcon(spell) {
+  const points = RUNE_OUTLINES[SPELL_RUNES[spell]].map(([x, y]) => `${(4 + x * 24).toFixed(1)},${(4 + y * 24).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 32 32" aria-hidden="true"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-// --- HUD -------------------------------------------------------------------
+// The action bar and the rune list on the start card are both built from the spell table.
+$('spells').innerHTML = SPELLS.map(spell => `
+  <button type="button" class="spell" data-spell="${spell.id}" style="--rune: rgb(${spell.colour})"
+    title="${spell.name}: ${spell.does}. Mana ${COSTS[spell.id]}${DRAINS[spell.id] ? ` + ${DRAINS[spell.id]}/s` : ''}. Key ${keyLabel(spell.key)}.">
+    <span class="key" aria-hidden="true">${keyLabel(spell.key)}</span>${runeIcon(spell.id)}<span class="name">${spell.name}</span>
+  </button>`).join('');
+$('rune-list').innerHTML = SPELLS.map(spell => `
+  <div class="rune" style="--rune: rgb(${spell.colour})">${runeIcon(spell.id)}<div><b>${spell.name}</b><span>${spell.does}</span></div></div>`).join('');
 
 const promptText = $('prompt-text');
 const spellButtons = [...document.querySelectorAll('#spells .spell')];
 let shownPrompt = '';
 
 for (const button of spellButtons) {
-  button.addEventListener('click', () => {
-    const spell = button.dataset.spell;
-    if (spell === 'mend') book.mend(); else select(spell);
-  });
+  // A click casts the spell at the middle of the screen, for when drawing is not possible.
+  button.addEventListener('click', () => book.castDirect(button.dataset.spell, { x: window.innerWidth / 2, y: window.innerHeight * 0.45 }));
 }
 
 function updateHud() {
-  const text = inputKind === 'hand' ? (HAND_PROMPTS[book.phase] || HAND_PROMPTS[Phase.READY]) : POINTER_PROMPTS[selected];
+  const text = book.phase === Phase.CHANNELING ? PROMPTS.channel[book.channel] : PROMPTS[inputKind][book.phase];
   if (text !== shownPrompt) { promptText.textContent = text; shownPrompt = text; }
-  // With hands the bar shows what is being cast; with the pointer it shows what is selected.
-  const lit = mendFx > 0 ? 'mend' : inputKind === 'hand' ? book.activeSpell : (book.activeSpell === 'mend' ? 'mend' : selected);
+  const lit = mendFx > 0 ? 'mend' : book.activeSpell;
   for (const button of spellButtons) {
     button.classList.toggle('active', button.dataset.spell === lit);
     button.classList.toggle('broke', !progress.canAfford(button.dataset.spell));
@@ -448,7 +426,7 @@ function drawMinimap() {
   mapCtx.fillStyle = 'rgba(58, 110, 60, 0.85)';
   mapCtx.fillRect(0, 0, size, size);
   mapCtx.translate(half, half);
-  mapCtx.rotate(player.yaw);
+  mapCtx.rotate(player.viewYaw);
   mapCtx.translate(-player.position.x * scale, -player.position.z * scale);
   // The edge of the land.
   mapCtx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
@@ -495,14 +473,17 @@ function drawCamOverlay(input) {
   camCtx.lineWidth = Math.max(w / 160, 2);
   camCtx.lineCap = 'round';
   if (input.landmarks) {
-    const hot = book.phase !== Phase.READY && book.phase !== Phase.NO_HAND && book.phase !== Phase.COOLDOWN;
-    drawSkeleton(input.landmarks, hot ? '#ffb347' : '#5eead4', w, h);
+    drawSkeleton(input.landmarks, input.pen ? '#ffb347' : '#5eead4', w, h);
+    // The pen: a dot between thumb and finger, filled while it is down.
+    const lm = input.landmarks, px = (lm[4].x + lm[8].x) / 2 * w, py = (lm[4].y + lm[8].y) / 2 * h;
+    camCtx.fillStyle = input.pen ? '#ffffff' : 'rgba(255, 255, 255, 0.35)';
+    camCtx.beginPath(); camCtx.arc(px, py, Math.max(w / 60, 5), 0, Math.PI * 2); camCtx.fill();
   }
   if (view.gaze && eyesOn) {
-    // Head tracking: a bar at the top showing which way the view is being turned.
+    // Head tracking: a marker on a bar at the top showing how far the view is swung.
     camCtx.fillStyle = view.gaze.tracking ? '#5eead4' : 'rgba(255, 255, 255, 0.5)';
-    // The preview is mirrored, so "turn right" is drawn toward the image's left.
-    camCtx.fillRect(w / 2 - view.gaze.turn * w * 0.3 - w * 0.02, h * 0.03, w * 0.04, h * 0.03);
+    // The preview is mirrored, so "right" is drawn toward the image's left.
+    camCtx.fillRect(w / 2 - view.gaze.yaw * w * 0.3 - w * 0.02, h * 0.03, w * 0.04, h * 0.03);
     camCtx.fillRect(w * 0.2, h * 0.042, w * 0.6, h * 0.006);
   }
   if (input.moverLandmarks) {
@@ -561,13 +542,17 @@ function frame() {
     look: 0,
     run: keys.has('ShiftLeft') || keys.has('ShiftRight'),
   };
-  // Where I look, you look: the head and eyes steer the view (not while drawing a cut, so the line stays put).
+  // Where I look, you look: the view swings with the head. It holds still while a rune is
+  // being drawn, so the stroke stays over what it was drawn on.
   const face = mode === 'hand' && eyesOn ? tracker.detectFace(nowMs) : null;
   const gaze = headLook.update(face, dt);
   view.gaze = gaze;
-  if (gaze.tracking && !drawing) {
-    move.turn += gaze.turn * 0.85;
-    move.look += THREE.MathUtils.clamp((BASE_PITCH + gaze.pitch - player.pitch) * 4, -1, 1);
+  if (!drawing) {
+    player.lookYaw += (gaze.yaw - player.lookYaw) * (1 - Math.exp(-dt * 10));
+    if (gaze.tracking) {
+      move.turn += gaze.turn * 0.6;
+      move.look += THREE.MathUtils.clamp((BASE_PITCH + gaze.pitch - player.pitch) * 4, -1, 1);
+    }
   }
   // Without head tracking, pushing the hand cursor to a screen edge turns the view that way.
   if (input.present && input.kind === 'hand' && !drawing && !gaze.tracking) {
@@ -585,8 +570,8 @@ function frame() {
   if (view.hitstop > 0) { view.hitstop -= dt; timeScale = 0; }
   else if (view.slowmo > 0) { view.slowmo -= dt; timeScale = THREE.MathUtils.lerp(1, 0.28, Math.max(view.slowmo, 0) / 0.7); }
 
-  // Mana: held spells drain it and end when it runs out; otherwise it comes back.
-  const draining = book.phase === Phase.LIFTING ? 'lift' : book.phase === Phase.BEAMING ? 'lance' : null;
+  // Mana: channelled spells drain it and end when it runs out; otherwise it comes back.
+  const draining = book.phase === Phase.CHANNELING && DRAINS[book.channel] ? book.channel : null;
   if (draining && !progress.drain(draining, dt)) { book.interrupt(); toast('Out of mana'); }
   progress.regen(dt, Boolean(draining));
 
@@ -600,7 +585,7 @@ function frame() {
   cataclysms.update(dt, dt * timeScale);
   pieces.update(dt, view.stasis > 0 ? 0 : timeScale);
 
-  // Experience for everything knocked loose since the last frame (cuts made by the spellbook included).
+  // Experience for everything knocked loose since the last frame.
   const broken = pieces.freed - freedCounted;
   freedCounted = pieces.freed;
   if (broken > 0 && progress.reward(broken) > 0) {
@@ -629,6 +614,7 @@ function frame() {
     if (view.frames.length) filter = view.frames[0][1];
   }
   if (canvas.style.filter !== filter) canvas.style.filter = filter;
+
   for (const hit of pieces.impacts) {
     particles.impactDust(hit, hit.strength);
     const nearness = THREE.MathUtils.clamp(1 - Math.hypot(hit.x - camera.position.x, hit.z - camera.position.z) / 90, 0, 1);
@@ -647,10 +633,8 @@ function frame() {
 
   if (input.landmarks) {
     const ndcX = (book.x / window.innerWidth) * 2 - 1, ndcY = -(book.y / window.innerHeight) * 2 + 1;
-    const charging = book.phase === Phase.CHARGING || book.phase === Phase.GATHERING;
-    const heat = drawing || book.phase === Phase.BEAMING ? 1 : book.phase === Phase.ARMED ? 0.6 : charging ? 0.3 + book.charge * 0.7 : 0;
-    const anchor = input.handPose === 'pinch' ? 'pinch' : input.handPose === 'point' ? 'tip' : 'centre';
-    hand3d.update(input.landmarks, tracker.aspect, ndcX, ndcY, anchor, heat, dt);
+    const anchor = input.pose === 'pinch' ? 'pinch' : input.pose === 'point' ? 'tip' : 'centre';
+    hand3d.update(input.landmarks, tracker.aspect, ndcX, ndcY, anchor, drawing ? 1 : book.phase === Phase.CHANNELING ? 0.6 : 0, dt);
   } else {
     hand3d.hide();
   }
@@ -660,13 +644,9 @@ function frame() {
 
   overlay.draw({
     present: mode !== null && (input.present || drawing),
-    x: drawing ? book.end.x : book.x, y: drawing ? book.end.y : book.y,
-    armed: book.phase === Phase.ARMED,
-    line: drawing ? book.start : null,
-    mend: book.mendProgress,
-    charge: book.phase === Phase.CHARGING || book.phase === Phase.GATHERING ? book.charge : null,
-    lifting: book.phase === Phase.LIFTING,
-    aim: inputKind === 'pointer' ? selected : 'sunder',
+    x: book.x, y: book.y,
+    stroke: drawing ? book.points : null,
+    lifting: book.phase === Phase.CHANNELING,
     stasis: view.stasis / STASIS_TIME,
   }, dt);
   if (mode === 'hand') drawCamOverlay(input);
@@ -764,12 +744,10 @@ Pieces.create(scene).then((created) => {
 
 // Small handle for automated checks; not used by the game itself.
 window.__sunder = {
-  book, stats, view, tracker, select, headLook, progress, quality,
+  book, stats, view, tracker, headLook, progress, quality,
   get cataclysms() { return cataclysms; },
   /** Screen pixel of a world position, for aiming in tests. */
-  screenOf(x, y, z) {
-    return screenOf(new THREE.Vector3(x, y, z));
-  },
+  screenOf: (x, y, z) => screenOf(new THREE.Vector3(x, y, z)),
   get pieces() { return pieces; }, get player() { return player; }, get spells() { return spells; }, get mode() { return mode; },
 };
 

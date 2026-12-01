@@ -53,20 +53,39 @@ test('the first second sets "straight ahead", wherever the player sits', () => {
   assert.equal(out.tracking, false);
   out = settle(look, slouched, 1.5);
   assert.equal(out.tracking, true);
+  assert.equal(out.yaw, 0);
   assert.equal(out.turn, 0);
   assert.ok(Math.abs(out.pitch) < 0.01);
 });
 
-test('looking right turns right, harder the further you look; looking back stops', () => {
+test('the view swings with the head, further than the head, and swings back', () => {
   const look = new HeadLook();
   settle(look, face(), 1.5);
-  assert.equal(settle(look, face({ nose: [-0.006, 0] }), 1).turn, 0, 'small movements are ignored');
-  const slight = settle(look, face({ nose: [-0.02, 0] }), 1).turn;
-  const far = settle(look, face({ nose: [-0.05, 0] }), 1).turn;
-  assert.ok(slight > 0 && slight < far, `slight ${slight}, far ${far}`);
-  assert.equal(far, 1);
-  assert.ok(settle(look, face({ nose: [0.05, 0] }), 1).turn === -1, 'left is negative');
-  assert.equal(settle(look, face(), 1).turn, 0);
+  assert.equal(settle(look, face({ nose: [-0.004, 0] }), 1).yaw, 0, 'small movements are ignored');
+  const slight = settle(look, face({ nose: [-0.012, 0] }), 1);
+  const more = settle(look, face({ nose: [-0.025, 0] }), 1);
+  assert.ok(slight.yaw > 0.1 && slight.yaw < more.yaw, `slight ${slight.yaw}, more ${more.yaw}`);
+  assert.equal(slight.turn, 0, 'a glance does not turn the body');
+  assert.ok(settle(look, face({ nose: [0.025, 0] }), 1).yaw < -0.3, 'left is negative');
+  assert.equal(settle(look, face(), 1.5).yaw, 0, 'looking back returns the view');
+});
+
+test('turning the head far also turns the body, and the view swing is capped', () => {
+  const look = new HeadLook();
+  settle(look, face(), 1.5);
+  const far = settle(look, face({ nose: [-0.06, 0] }), 1);
+  assert.equal(far.yaw, 0.95);
+  assert.equal(far.turn, 1);
+  const part = settle(look, face({ nose: [-0.044, 0] }), 1);
+  assert.ok(part.turn > 0 && part.turn < 1, `turn ${part.turn}`);
+  assert.equal(settle(look, face({ nose: [0.06, 0] }), 1).turn, -1);
+});
+
+test('the view does not jump: it eases toward where the head is', () => {
+  const look = new HeadLook();
+  settle(look, face(), 1.5);
+  const first = look.update(face({ nose: [-0.05, 0] }), DT);
+  assert.ok(first.yaw < 0.3, `one frame moved the view ${first.yaw}`);
 });
 
 test('tilting the head tilts the view, within limits', () => {
@@ -77,18 +96,18 @@ test('tilting the head tilts the view, within limits', () => {
   assert.equal(settle(look, face({ nose: [0, -0.14] }), 1).pitch, 0.8);
 });
 
-test('losing the face stops the turn and eases the tilt back; recentering starts over', () => {
+test('losing the face eases the view back; recentering starts over', () => {
   const look = new HeadLook();
   settle(look, face(), 1.5);
   settle(look, face({ nose: [-0.05, -0.03] }), 1);
   let out = look.update(null, DT);
   assert.equal(out.turn, 0);
   assert.equal(out.tracking, false);
-  out = settle(look, null, 3);
-  assert.ok(Math.abs(out.pitch) < 0.01);
+  out = settle(look, null, 4);
+  assert.ok(Math.abs(out.pitch) < 0.01 && Math.abs(out.yaw) < 0.01);
 
   // Recentre while looking to the side: that side becomes the new straight ahead.
   look.recenter();
   out = settle(look, face({ nose: [-0.05, 0] }), 1.5);
-  assert.equal(out.turn, 0);
+  assert.equal(out.yaw, 0);
 });

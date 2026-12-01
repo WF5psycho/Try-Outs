@@ -2,11 +2,12 @@
 
 /** Mana to cast each spell. Held spells also drain per second while they last. */
 export const COSTS = {
-  sunder: 10, ember: 14, lift: 6, storm: 16,
-  meteor: 35, stasis: 30, singularity: 70, lance: 10, rapture: 50, tempest: 45,
+  sunder: 8, ember: 12, lift: 6, tempest: 40,
+  meteor: 35, stasis: 30, singularity: 70, lance: 10, rapture: 50,
+  tornado: 45, supernova: 85, dragon: 60, quake: 40,
   mend: 0,
 };
-export const DRAINS = { lift: 5, lance: 14 };   // mana per second
+export const DRAINS = { lift: 4, lance: 12 };   // mana per second
 
 const BASE_MANA = 100, MANA_PER_LEVEL = 10;
 const REGEN = 11;              // mana per second

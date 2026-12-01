@@ -2,14 +2,16 @@
 // and every effect whose file has not loaded, is synthesised from oscillators
 // and filtered noise with the Web Audio API.
 
-const SAMPLES = ['boom', 'thunder', 'slash', 'singularity', 'universe', 'meteor', 'beam', 'stasis', 'rapture', 'crash', 'lift', 'mend'];
+const SAMPLES = [
+  'boom', 'thunder', 'slash', 'singularity', 'universe', 'meteor', 'beam', 'stasis', 'rapture', 'crash', 'lift', 'mend',
+  'dragon', 'tornado', 'supernova', 'quake', 'rune',
+];
 
 export class Sfx {
   constructor() {
     this.ctx = null;
     this.muted = false;
     this.hum = null;
-    this.chargeHum = null;
     this.liftHum = null;
     this.lastThud = 0;
     this.lastCrash = 0;
@@ -186,30 +188,6 @@ export class Sfx {
     }
     this.tone('sine', 95 + Math.random() * 40, 34, 0.32, 0.12 + 0.4 * strength);
     this.burst('lowpass', 520, 70, 0.28, 0.08 + 0.25 * strength);
-  }
-
-  /** Held tone while an ember charges; `power` 0..1. */
-  charging(power) {
-    if (!this.ctx) return;
-    if (!this.chargeHum) {
-      const osc = this.ctx.createOscillator(), amp = this.ctx.createGain();
-      osc.type = 'triangle';
-      amp.gain.value = 0.0001;
-      osc.connect(amp).connect(this.master);
-      osc.start();
-      this.chargeHum = { osc, amp };
-    }
-    const t = this.ctx.currentTime;
-    this.chargeHum.osc.frequency.setTargetAtTime(140 + power * 380, t, 0.06);
-    this.chargeHum.amp.gain.setTargetAtTime(0.05 + power * 0.07, t, 0.05);
-  }
-
-  stopCharging() {
-    if (!this.chargeHum) return;
-    const { osc, amp } = this.chargeHum, t = this.ctx.currentTime;
-    amp.gain.setTargetAtTime(0.0001, t, 0.03);
-    osc.stop(t + 0.25);
-    this.chargeHum = null;
   }
 
   launch() {

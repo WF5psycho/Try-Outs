@@ -19,6 +19,7 @@ export class Player {
     this.position = new THREE.Vector3(0, 0, 0);   // feet
     this.yaw = 0;
     this.pitch = 0.1;
+    this.lookYaw = 0;                              // extra swing of the view from head tracking, radians
     this.stride = 0;                               // distance walked, drives the head bob
     this.speed = 0;                                // current ground speed, metres per second
 
@@ -35,10 +36,8 @@ export class Player {
     this.sync();
   }
 
-  /** Unit vector the player faces along the ground. */
-  forward(target = new THREE.Vector3()) {
-    return target.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-  }
+  /** Direction the view faces about the vertical: the body's heading plus the head's swing. */
+  get viewYaw() { return this.yaw - this.lookYaw; }
 
   /**
    * @param {object} move each in -1..1
@@ -53,7 +52,8 @@ export class Player {
     this.yaw -= move.turn * TURN_SPEED * dt;
     this.pitch = THREE.MathUtils.clamp(this.pitch + move.look * LOOK_SPEED * dt, PITCH_MIN, PITCH_MAX);
 
-    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    // Forward is where the player is looking, including any swing from head tracking.
+    const fx = -Math.sin(this.viewYaw), fz = -Math.cos(this.viewYaw);
     let dx = fx * move.forward - fz * move.strafe, dz = fz * move.forward + fx * move.strafe;
     const amount = Math.hypot(dx, dz);
     if (amount > 1) { dx /= amount; dz /= amount; }
@@ -90,7 +90,7 @@ export class Player {
     const bob = Math.sin(this.stride * 1.9) * 0.045 * Math.min(this.speed / WALK_SPEED, 1);
     this.camera.position.set(this.position.x, EYE_HEIGHT + bob, this.position.z);
     const jitter = shake * shake * 0.014;
-    euler.set(this.pitch + (Math.random() - 0.5) * jitter, this.yaw + (Math.random() - 0.5) * jitter, 0);
+    euler.set(this.pitch + (Math.random() - 0.5) * jitter, this.viewYaw + (Math.random() - 0.5) * jitter, 0);
     this.camera.quaternion.setFromEuler(euler);
     this.camera.updateMatrixWorld();
   }

@@ -175,6 +175,7 @@ export class Overlay {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.flashes = [];
+    this.stamps = [];
     this.lines = null;
     this.time = 0;
     this.resize();
@@ -196,6 +197,30 @@ export class Overlay {
     this.lines = { x, y, life: seconds, span: seconds, dark };
   }
 
+  /**
+   * A finished stroke, left glowing for a moment: in the spell's colour with
+   * its name when it was a rune, or crumbling away in grey when it was not.
+   * @param {{x:number,y:number}[]} points
+   * @param {string} colour as "r, g, b"
+   * @param {string} [label] spell name to show at the rune's centre
+   */
+  stamp(points, colour, label = '') {
+    if (points.length < 2) return;
+    let x = 0, y = 0;
+    for (const p of points) { x += p.x; y += p.y; }
+    this.stamps.push({ points: points.map(p => ({ ...p })), colour, label, x: x / points.length, y: y / points.length, t: 0 });
+  }
+
+  polyline(points, width, style) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.stroke();
+  }
+
   /** Bright streak left behind when a cut is released. */
   flash(ax, ay, bx, by, hit) {
     this.flashes.push({ ax, ay, bx, by, t: 0, hit });
@@ -206,12 +231,8 @@ export class Overlay {
    * @param {boolean} view.present a cursor exists
    * @param {number} view.x cursor x in CSS pixels
    * @param {number} view.y cursor y in CSS pixels
-   * @param {boolean} view.armed the blade is out
-   * @param {{x:number, y:number}|null} view.line start of the line being drawn
-   * @param {number} view.mend 0..1 progress of the restore gesture
-   * @param {number|null} view.charge ember charge 0..1 while one is held, else null
-   * @param {boolean} view.lifting the lift field is up
-   * @param {string} view.aim which spell's cursor to show when idle
+   * @param {{x:number, y:number}[]|null} view.stroke the rune being drawn, if any
+   * @param {boolean} view.lifting a carried-spell is following the cursor
    * @param {number} view.stasis fraction of a stasis left, 0 when time is running
    */
   draw(view, dt) {
@@ -261,23 +282,44 @@ export class Overlay {
       this.glowLine(f.ax - dx * reach, f.ay - dy * reach, f.bx + dx * reach, f.by + dy * reach, (f.hit ? 16 : 8) * fade + 0.5, fade);
     }
 
-    if (view.line) {
-      const length = Math.hypot(view.x - view.line.x, view.y - view.line.y);
+    ctx.lineJoin = 'round';
+    for (let i = this.stamps.length - 1; i >= 0; i--) {
+      const stamp = this.stamps[i];
+      stamp.t += dt / (stamp.label ? 0.9 : 0.4);
+      if (stamp.t >= 1) { this.stamps.splice(i, 1); continue; }
+      const fade = (1 - stamp.t) * (1 - stamp.t);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      // A cast rune swells slightly as it fades; a failed stroke just fades.
+      if (stamp.label) {
+        const grow = 1 + stamp.t * 0.25;
+        ctx.translate(stamp.x, stamp.y); ctx.scale(grow, grow); ctx.translate(-stamp.x, -stamp.y);
+      }
+      this.polyline(stamp.points, 22, `rgba(${stamp.colour}, ${0.18 * fade})`);
+      this.polyline(stamp.points, 9, `rgba(${stamp.colour}, ${0.7 * fade})`);
+      this.polyline(stamp.points, 3, `rgba(255, 255, 255, ${fade})`);
+      ctx.restore();
+      if (stamp.label) {
+        ctx.font = '700 26px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = `rgba(255, 245, 220, ${fade})`;
+        ctx.shadowColor = `rgba(${stamp.colour}, ${fade})`; ctx.shadowBlur = 16;
+        ctx.fillText(stamp.label, stamp.x, stamp.y - 14 - stamp.t * 30);
+        ctx.shadowBlur = 0;
+      }
+    }
+
+    if (view.stroke && view.stroke.length > 1) {
+      // The rune being drawn: a glowing trail, brightest at the pen.
       const flicker = 0.85 + 0.15 * Math.sin(this.time * 38);
-      this.glowLine(view.line.x, view.line.y, view.x, view.y, Math.min(5 + length * 0.015, 11) * flicker, 1);
-      this.sparkle(view.line.x, view.line.y, 9, 0.8);
-      this.sparkle(view.x, view.y, 17, 1);
-    } else if (view.present && view.armed) {
-      this.sparkle(view.x, view.y, 15 + Math.sin(this.time * 7) * 3, 1);
-    } else if (view.present && view.charge !== null) {
-      // Ember: a ring that fills as the charge builds.
-      const r = 26 + view.charge * 12;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255, 170, 70, 0.3)';
-      ctx.beginPath(); ctx.arc(view.x, view.y, r, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 200, 110, 0.95)';
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(view.x, view.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * view.charge); ctx.stroke();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      this.polyline(view.stroke, 24 * flicker, `rgba(${AMBER}, 0.14)`);
+      this.polyline(view.stroke, 10 * flicker, `rgba(${AMBER}, 0.55)`);
+      this.polyline(view.stroke, 3.5, 'rgba(255, 255, 255, 0.95)');
+      ctx.restore();
+      const tip = view.stroke[view.stroke.length - 1];
+      this.sparkle(tip.x, tip.y, 17, 1);
     } else if (view.present && view.lifting) {
       // Lift: two rings turning against each other.
       ctx.strokeStyle = 'rgba(94, 234, 212, 0.9)';
@@ -290,20 +332,6 @@ export class Overlay {
       ctx.strokeStyle = 'rgba(190, 250, 240, 0.7)';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(view.x, view.y, 9, 0, Math.PI * 2); ctx.stroke();
-      if (view.aim === 'storm' || view.aim === 'meteor' || view.aim === 'tempest' || view.aim === 'lance') {
-        // Storm: a crosshair, since the strike lands exactly here.
-        ctx.beginPath();
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          ctx.moveTo(view.x + dx * 13, view.y + dy * 13); ctx.lineTo(view.x + dx * 22, view.y + dy * 22);
-        }
-        ctx.stroke();
-      }
-    }
-
-    if (view.present && view.mend > 0) {
-      ctx.strokeStyle = 'rgba(94, 234, 212, 0.95)';
-      ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(view.x, view.y, 30, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(view.mend, 1)); ctx.stroke();
     }
   }
 
