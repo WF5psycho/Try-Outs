@@ -13,7 +13,7 @@ import { Sfx } from './audio.js';
 import { HandTracker } from './tracker.js';
 import { Hand3D } from './hand3d.js';
 import { GestureReader, OneEuro, BONES, cursorFromHand } from './gestures.js';
-import { HandRoles, AirStick, combinedPose } from './hands.js';
+import { HandRoles, AirStick, combinedPose, handsTogether } from './hands.js';
 import { HeadLook } from './gaze.js';
 import { Progress } from './progress.js';
 import { ARENA } from './world.js';
@@ -205,7 +205,7 @@ function readInput(nowMs, dt) {
   const caster = hands.caster ? casterReader.read(hands.caster, aspect) : null;
   // Two hands close together in the same pose cast as one; then the second hand is not steering.
   const combined = caster ? combinedPose(caster, mover, aspect) : null;
-  const steer = airStick.update(combined && combined.paired ? null : mover, dt);
+  const steer = airStick.update(handsTogether(caster, mover, aspect) ? null : mover, dt);
   const extra = { steer, moverLandmarks: hands.mover };
 
   if (caster) {

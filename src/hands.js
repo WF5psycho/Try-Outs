@@ -66,9 +66,19 @@ const TOGETHER = 3.2;         // hands count as "together" within this many palm
  */
 export function combinedPose(caster, mover, aspect) {
   if (!mover || caster.pose !== mover.pose || !PAIRED_POSES.has(caster.pose)) return { pose: caster.pose, paired: false };
-  const gap = Math.hypot((caster.centre.x - mover.centre.x) * aspect, caster.centre.y - mover.centre.y);
-  if (gap > TOGETHER * Math.max(caster.palm, mover.palm)) return { pose: caster.pose, paired: false };
+  if (!handsTogether(caster, mover, aspect)) return { pose: caster.pose, paired: false };
   return { pose: 'both-' + caster.pose, paired: true };
+}
+
+/**
+ * True when the two hands are held close to each other, whatever their poses.
+ * A second hand this close is taking part in a two-hand spell (for example
+ * closing to release a singularity), so it should not also steer.
+ */
+export function handsTogether(a, b, aspect) {
+  if (!a || !b) return false;
+  const gap = Math.hypot((a.centre.x - b.centre.x) * aspect, a.centre.y - b.centre.y);
+  return gap <= TOGETHER * Math.max(a.palm, b.palm);
 }
 
 const STICK_RANGE = 0.11;     // hand travel (image fractions) for full deflection
