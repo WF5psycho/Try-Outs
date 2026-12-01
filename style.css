@@ -256,7 +256,11 @@ button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   display: grid;
   place-items: center;
   padding: 18px;
-  background: radial-gradient(ellipse at center, rgba(20, 16, 44, 0.35), rgba(12, 10, 30, 0.82));
+  /* The painted key art, darkened toward the edges so the card stays readable. */
+  background:
+    radial-gradient(ellipse at center, rgba(14, 10, 32, 0.25), rgba(8, 6, 22, 0.86)),
+    url("assets/img/keyart.jpg") center / cover no-repeat,
+    #0c0a1e;
   overflow: auto;
 }
 .card {

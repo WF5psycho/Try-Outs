@@ -3,6 +3,7 @@
 // can be broken. Buildings are described as lists of convex parts; the pieces
 // module turns those into meshes and physics bodies.
 import * as THREE from 'three';
+import { makeFlare } from './fx.js';
 import { box, prism, extrude } from './geom.js';
 
 /** A colour for geom.js that also says which material the part is made of. */
@@ -23,22 +24,22 @@ export const PALETTE = {
   roofRed: paint('#c2513f', 'roof'),
   roofSlate: paint('#5b6f8f', 'roof'),
   roofPurple: paint('#7a55b0', 'roof'),
-  thatch: paint('#d6b25e', 'roof'),
-  leaf: paint('#5aa84e', 'plain'),
-  leafDark: paint('#3f8a45', 'plain'),
-  pine: paint('#2f7048', 'plain'),
-  straw: paint('#e0c676', 'plain'),
-  red: paint('#c8323c', 'plain'),
-  blue: paint('#2f6fd0', 'plain'),
-  gold: paint('#f2c14e', 'plain'),
+  thatch: paint('#d6b25e', 'thatch'),
+  leaf: paint('#5aa84e', 'leaf'),
+  leafDark: paint('#3f8a45', 'leaf'),
+  pine: paint('#2f7048', 'leaf'),
+  straw: paint('#e0c676', 'thatch'),
+  red: paint('#c8323c', 'cloth'),
+  blue: paint('#2f6fd0', 'cloth'),
+  gold: paint('#f2c14e', 'cloth'),
   core: paint('#f6efdd', 'plain'),   // freshly cut faces
 };
 
 // The light comes from behind the player's left shoulder so the faces they look at are lit.
 export const SUN_DIR = new THREE.Vector3(-0.62, 0.62, 0.48).normalize();
 // A pale daytime moon hangs over the castle; it is scenery, not the light source.
-const MOON_DIR = new THREE.Vector3(-0.5, 0.34, -0.8).normalize();
-const HORIZON = new THREE.Color('#d9ecff');
+// The warm haze along the bottom of the painted sky.
+const HORIZON = new THREE.Color('#f4d6b2');
 
 /** Where the walkable land is centred, and how far from that centre the player may go. */
 export const ARENA = { x: 0, z: -40, radius: 135 };
@@ -412,29 +413,37 @@ function loadTexture(name) {
   return texture;
 }
 
+// The painted day sky: clouds from the horizon (bottom of the image) to high overhead (top).
+const SKY_IMAGE = new URL('../assets/img/sky.jpg', import.meta.url).href;
+// How far up the sky the painting reaches, as a fraction of the way from horizon to straight up.
+const SKY_REACH = 0.8;
 // The generated deep-space panorama shown when a singularity collapses.
 const COSMOS_IMAGE = new URL('../assets/img/cosmos.jpg', import.meta.url).href;
 // Where the big galaxy sits in that image, as a fraction of its width.
 const GALAXY_U = 0.52;
 
 function makeSky() {
-  const cosmosMap = new THREE.TextureLoader().load(COSMOS_IMAGE);
-  cosmosMap.colorSpace = THREE.SRGBColorSpace;
-  // Wrapped twice around the sky, mirrored, so the left and right edges always meet themselves.
-  cosmosMap.wrapS = THREE.MirroredRepeatWrapping;
-  cosmosMap.wrapT = THREE.ClampToEdgeWrapping;
-  // No mipmaps: the wrap-around seam would otherwise show as a thin line.
-  cosmosMap.generateMipmaps = false;
-  cosmosMap.minFilter = THREE.LinearFilter;
+  const panorama = (url) => {
+    const map = new THREE.TextureLoader().load(url);
+    map.colorSpace = THREE.SRGBColorSpace;
+    // Wrapped twice around the sky, mirrored, so the left and right edges always meet themselves.
+    map.wrapS = THREE.MirroredRepeatWrapping;
+    map.wrapT = THREE.ClampToEdgeWrapping;
+    // No mipmaps: the wrap-around seam would otherwise show as a thin line.
+    map.generateMipmaps = false;
+    map.minFilter = THREE.LinearFilter;
+    return map;
+  };
+  const cosmosMap = panorama(COSMOS_IMAGE), skyMap = panorama(SKY_IMAGE);
 
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
-      top: { value: new THREE.Color('#2f6fd6') },
-      mid: { value: new THREE.Color('#7fb4f2') },
+      top: { value: new THREE.Color('#0a47a8') },      // the painting's own blue, continued to straight up
       horizon: { value: HORIZON },
-      moonDir: { value: MOON_DIR },
-      moonColor: { value: new THREE.Color('#ffffff') },
+      skyMap: { value: skyMap },
+      skyTurn: { value: 0 },       // the clouds drift: turns of the painting around the horizon
+      skyReach: { value: SKY_REACH },
       cosmosMap: { value: cosmosMap },
       cosmos: { value: 0 },        // 0 = day sky, 1 = deep space
       cosmosTurn: { value: 0 },    // rotates the panorama around the horizon, in turns
@@ -446,18 +455,21 @@ function makeSky() {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `
-      uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 moonDir; uniform vec3 moonColor;
+      uniform vec3 top; uniform vec3 horizon;
+      uniform sampler2D skyMap; uniform float skyTurn; uniform float skyReach;
       uniform sampler2D cosmosMap; uniform float cosmos; uniform float cosmosTurn;
       varying vec3 vDir;
       void main() {
         vec3 dir = normalize(vDir);
-        float h = max(dir.y, 0.0);
-        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.28, h));
-        c = mix(c, top, smoothstep(0.2, 0.9, h));
-        float s = max(dot(dir, moonDir), 0.0);
-        c += moonColor * (smoothstep(0.9986, 0.999, s) * 0.5 + pow(s, 60.0) * 0.06);
+        float around = atan(dir.z, dir.x) / 6.2831853;
+        // Height above the horizon: 0 at the horizon, 1 straight up.
+        float h = asin(clamp(dir.y, 0.0, 1.0)) / 1.5707963;
+        vec3 c = texture2D(skyMap, vec2((around + skyTurn) * 2.0, h / skyReach)).rgb;
+        // Above the painting the sky is plain blue; at the very bottom it melts into the haze.
+        c = mix(c, top, smoothstep(skyReach * 0.72, skyReach, h));
+        c = mix(horizon, c, smoothstep(0.0, 0.05, h));
         if (cosmos > 0.0) {
-          vec2 uv = vec2((atan(dir.z, dir.x) / 6.2831853 + cosmosTurn) * 2.0, 0.5 + asin(clamp(dir.y, -1.0, 1.0)) / 3.1415927 * 1.1);
+          vec2 uv = vec2((around + cosmosTurn) * 2.0, 0.5 + asin(clamp(dir.y, -1.0, 1.0)) / 3.1415927 * 1.1);
           vec3 space = texture2D(cosmosMap, uv).rgb;
           c = mix(c, space * 2.2, cosmos);
         }
@@ -500,9 +512,8 @@ function makeGround() {
 /** The dirt roads, laid just above the grass. */
 function makeRoads() {
   const group = new THREE.Group();
-  const texture = loadTexture('plaster');
-  texture.repeat.set(1, 1);
-  const material = new THREE.MeshStandardMaterial({ color: '#b98d5c', map: texture, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const surface = (name, colour) => new THREE.MeshStandardMaterial({ color: colour, map: loadTexture(name), roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const material = surface('dirt', '#efe2cf'), cobbles = surface('cobble', '#f2ece4');
   const width = 4.4;
   for (const road of ROADS) {
     for (let i = 0; i < road.length - 1; i++) {
@@ -529,9 +540,9 @@ function makeRoads() {
       group.add(patch);
     }
   }
-  // The town square: packed earth around the statue.
-  const square = new THREE.Mesh(new THREE.CircleGeometry(11, 40), material);
-  square.geometry.attributes.uv.array.forEach((v, k, a) => { a[k] = v * 5.5; });
+  // The town square: cobbles around the statue, one tile of them every five metres.
+  const square = new THREE.Mesh(new THREE.CircleGeometry(11, 40), cobbles);
+  square.geometry.attributes.uv.array.forEach((v, k, a) => { a[k] = v * 4.4; });
   square.rotation.x = -Math.PI / 2;
   square.position.set(0, 0.04, -15);
   square.receiveShadow = true;
@@ -541,19 +552,37 @@ function makeRoads() {
 
 function makeMountains(rand) {
   const group = new THREE.Group();
-  const rock = new THREE.MeshStandardMaterial({ color: '#7f8fa8', flatShading: true, roughness: 1 });
-  const snow = new THREE.MeshStandardMaterial({ color: '#f4f8ff', flatShading: true, roughness: 1 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
+  const foot = new THREE.Color('#566a86'), rock = new THREE.Color('#8b93a8'), snow = new THREE.Color('#f6f9ff'), c = new THREE.Color();
   for (let i = 0; i < 26; i++) {
     const angle = Math.PI * 2 * (i + rand() * 0.6) / 26;
     const dist = 420 + rand() * 170;
-    const w = 60 + rand() * 80, h = 70 + rand() * 110, sides = 5 + Math.floor(rand() * 3);
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, sides), rock);
-    peak.position.set(ARENA.x + Math.cos(angle) * dist, h / 2 - 4, ARENA.z + Math.sin(angle) * dist);
+    const w = 70 + rand() * 90, h = 80 + rand() * 120;
+    // A cone, roughened: every ring of it is pushed in and out, more so lower down, so no two peaks match.
+    const geometry = new THREE.ConeGeometry(w, h, 11, 7);
+    const pos = geometry.attributes.position, shifts = new Map();
+    for (let k = 0; k < pos.count; k++) {
+      const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+      const up = y / h + 0.5;                       // 0 at the foot, 1 at the tip
+      // Vertices that share a place must move together, or the surface tears.
+      const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
+      if (!shifts.has(key)) shifts.set(key, [1 + (rand() - 0.5) * 0.5 * (1 - up), (rand() - 0.5) * h * 0.09 * (up < 0.99 ? 1 : 0)]);
+      const [push, lift] = shifts.get(key);
+      pos.setXYZ(k, x * push, y + lift, z * push);
+    }
+    const flat = geometry.toNonIndexed(), p = flat.attributes.position;
+    const colors = new Float32Array(p.count * 3);
+    for (let k = 0; k < p.count; k += 3) {
+      // One colour per face, from its height: blue-grey foot, paler rock, then snow above a ragged line.
+      const up = (p.getY(k) + p.getY(k + 1) + p.getY(k + 2)) / 3 / h + 0.5;
+      if (up > 0.56 + rand() * 0.1) c.copy(snow); else c.copy(foot).lerp(rock, Math.min(1, up * 1.7 + rand() * 0.15));
+      for (let n = 0; n < 3; n++) c.toArray(colors, (k + n) * 3);
+    }
+    flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    flat.computeVertexNormals();
+    const peak = new THREE.Mesh(flat, material);
+    peak.position.set(ARENA.x + Math.cos(angle) * dist, h / 2 - 6, ARENA.z + Math.sin(angle) * dist);
     peak.rotation.y = rand() * Math.PI;
-    // Snow on the top third.
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 0.34, h * 0.34, sides), snow);
-    cap.position.y = h * 0.335;
-    peak.add(cap);
     group.add(peak);
   }
   return group;
@@ -601,37 +630,15 @@ function makePlants(rand) {
   return group;
 }
 
-function makeClouds(rand) {
-  const group = new THREE.Group();
-  // Opaque and unlit, so overlapping puffs merge into one flat shape.
-  const material = new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false });
-  const geometry = new THREE.SphereGeometry(1, 8, 6);
-  for (let i = 0; i < 18; i++) {
-    const cloud = new THREE.Group();
-    const puffs = 3 + Math.floor(rand() * 4);
-    for (let k = 0; k < puffs; k++) {
-      const puff = new THREE.Mesh(geometry, material);
-      puff.scale.set(30 + rand() * 36, 9 + rand() * 9, 20 + rand() * 20);
-      puff.position.set((k - puffs / 2) * 30, rand() * 6, rand() * 14);
-      cloud.add(puff);
-    }
-    const a = Math.PI * 2 * rand();
-    cloud.position.set(Math.cos(a) * 560, 150 + rand() * 140, Math.sin(a) * 560);
-    cloud.lookAt(0, cloud.position.y, 0);
-    cloud.userData.speed = 0.8 + rand() * 1.2;
-    group.add(cloud);
-  }
-  return group;
-}
-
 export function createEnvironment(scene) {
   const rand = mulberry(42);
-  const dayFog = HORIZON.clone().lerp(new THREE.Color('#a9c8ee'), 0.5), spaceFog = new THREE.Color('#0a0518');
+  const dayFog = HORIZON.clone().lerp(new THREE.Color('#b4c4e0'), 0.45), spaceFog = new THREE.Color('#0a0518');
   scene.fog = new THREE.Fog(dayFog.clone(), 110, 760);
 
   const sky = makeSky();
-  const clouds = makeClouds(rand);
-  scene.add(sky, makeGround(), makeRoads(), makeMountains(rand), makePlants(rand), clouds);
+  // The sun itself: a glare in the sky where the light comes from.
+  const glare = makeFlare('#fff3d6', 520);
+  scene.add(sky, glare, makeGround(), makeRoads(), makeMountains(rand), makePlants(rand));
 
   const dayAmbient = new THREE.Color('#d6e6ff'), spaceAmbient = new THREE.Color('#b080ff');
   const ambient = new THREE.HemisphereLight(dayAmbient.clone(), '#7f9a66', 1.55);
@@ -657,18 +664,27 @@ export function createEnvironment(scene) {
       ambient.color.lerpColors(dayAmbient, spaceAmbient, amount);
       ambient.intensity = 1.55 - 1.1 * amount;
       sun.intensity = 3.3 * (1 - 0.94 * amount);
-      clouds.visible = amount < 0.3;
+      glare.material.opacity = 1 - amount;
     },
-    /** @param {THREE.Vector3} eye where the player is looking from */
+    /**
+     * @param {THREE.Vector3} eye where the player is looking from
+     * @returns {boolean} whether the shadow-casting light moved this frame
+     */
     update(dt, eye) {
-      for (const cloud of clouds.children) cloud.position.x += cloud.userData.speed * dt;
-      // The sky is infinitely far away: keep it centred on the viewer.
+      // The clouds drift round: once around the horizon in about half an hour.
+      sky.material.uniforms.skyTurn.value = (sky.material.uniforms.skyTurn.value + dt / 1800) % 1;
+      // The sky is infinitely far away: keep it, and the sun in it, centred on the viewer.
       sky.position.copy(eye);
+      glare.position.copy(eye).addScaledVector(SUN_DIR, 840);
       // Shadows are only drawn around the player. Moving the light in whole
       // steps stops shadow edges from shimmering as the player walks.
       const step = 4;
-      sun.target.position.set(Math.round(eye.x / step) * step, 0, Math.round(eye.z / step) * step);
+      const x = Math.round(eye.x / step) * step, z = Math.round(eye.z / step) * step;
+      const moved = x !== sun.target.position.x || z !== sun.target.position.z;
+      sun.target.position.set(x, 0, z);
       sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 170);
+      // True when the light has moved, so the caller knows the shadows need redrawing.
+      return moved;
     },
   };
 }

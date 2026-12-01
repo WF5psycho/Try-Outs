@@ -5,9 +5,14 @@
 // own visuals.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SPRITE, makeFlare } from './fx.js';
 
 const METEOR_MODEL = new URL('../assets/models/meteor.glb', import.meta.url).href;
 const DRAGON_MODEL = new URL('../assets/models/dragon.glb', import.meta.url).href;
+// A painted accretion disc seen from straight above, on black, so it can be added to the picture as light.
+const DISC_IMAGE = new URL('../assets/img/disc.jpg', import.meta.url).href;
+// In that image: the disc's outer edge and its dark middle, as fractions of the image width.
+const DISC_OUTER = 0.4, DISC_INNER = 0.125;
 // Which way the dragon model's head points in its own space, as a turn about Y from +Z.
 const DRAGON_HEADING = 0;
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
@@ -25,22 +30,38 @@ export class Cataclysms {
   constructor({ scene, camera, pieces, particles, sfx, spells, shake, flash, impact, onUniverse }) {
     Object.assign(this, { scene, camera, pieces, particles, sfx, spells, shake, flash, impact, onUniverse });
 
-    // --- Singularity: a black sphere, a glowing disc around it, and a dark halo.
+    // --- Singularity: a black sphere and a dark halo, inside a swirling disc of light. A second,
+    // fainter copy of the disc always faces the viewer: the far side of the disc, bent over the top.
     this.hole = new THREE.Group();
     this.holeCore = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: '#000000', fog: false }));
     this.holeHalo = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({
       color: '#05010d', transparent: true, opacity: 0.45, depthWrite: false, fog: false,
     }));
     this.holeHalo.scale.setScalar(1.7);
+    const discMap = new THREE.TextureLoader().load(DISC_IMAGE);
+    discMap.colorSpace = THREE.SRGBColorSpace;
+    const disc = (reach, opacity) => {
+      const material = additive('#ffffff', opacity);
+      material.map = discMap;
+      // Sized so the painted disc reaches `reach` radii out; its dark middle then sits just outside the black sphere.
+      return new THREE.Mesh(new THREE.PlaneGeometry(reach / DISC_OUTER, reach / DISC_OUTER), material);
+    };
     this.holeDisc = new THREE.Group();
-    this.holeDisc.add(
-      new THREE.Mesh(new THREE.RingGeometry(1.25, 2.1, 64), additive('#fff1cf', 0.95)),
-      new THREE.Mesh(new THREE.RingGeometry(2.0, 3.4, 64), additive('#ff8a3c', 0.6)),
-      new THREE.Mesh(new THREE.RingGeometry(3.2, 5.2, 64), additive('#8a3cff', 0.28)),
-    );
+    this.holeSwirl = disc(1.02 / DISC_INNER * DISC_OUTER * 1.6, 1);
+    this.holeDisc.add(this.holeSwirl);
     this.holeDisc.rotation.x = Math.PI / 2 - 0.35;
+    this.holeLens = disc(1.02 / DISC_INNER * DISC_OUTER, 0.5);
+    this.holeRim = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.09, 64), additive('#ffe9c4', 0.9));
+    // Light added to a bright day sky washes out to white. A pool of darkness behind the disc,
+    // drawn first, gives its colours something to glow against.
+    this.holeShade = new THREE.Mesh(new THREE.CircleGeometry(7.5, 48), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'varying vec2 vUv; void main() { float d = length(vUv - 0.5) * 2.0; gl_FragColor = vec4(0.02, 0.0, 0.05, smoothstep(1.0, 0.3, d) * 0.88); }',
+    }));
+    this.holeShade.renderOrder = -1;
     this.holeLight = new THREE.PointLight('#a56bff', 0, 140, 1.3);
-    this.hole.add(this.holeHalo, this.holeCore, this.holeDisc, this.holeLight);
+    this.hole.add(this.holeShade, this.holeHalo, this.holeCore, this.holeLens, this.holeRim, this.holeDisc, this.holeLight);
     this.hole.visible = false;
     scene.add(this.hole);
     this.singularity = null;     // { stage: 'fly'|'open'|'collapse', ... }
@@ -64,7 +85,7 @@ export class Cataclysms {
     this.meteorMesh = new THREE.Group();
     this.meteorFire = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12), additive('#ff7a2e', 0.5));
     this.meteorLight = new THREE.PointLight('#ff8a3c', 0, 160, 1.4);
-    this.meteorMesh.add(this.meteorBody, this.meteorFire, this.meteorLight);
+    this.meteorMesh.add(this.meteorBody, this.meteorFire, makeFlare('#ffb070', 4.5), this.meteorLight);
     this.meteorMesh.visible = false;
     this.meteorMark = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 56).rotateX(-Math.PI / 2), additive('#ff6a2e', 0.9));
     this.meteorMark.visible = false;
@@ -89,7 +110,9 @@ export class Cataclysms {
     this.beamMark.position.y = 0.09;
     this.beamLight = new THREE.PointLight('#ffe9b0', 0, 80, 1.3);
     this.beamLight.position.y = 3;
-    this.beam.add(this.beamMark, this.beamLight);
+    this.beamFlare = makeFlare('#ffe9b0', 16);
+    this.beamFlare.position.y = 1.2;
+    this.beam.add(this.beamMark, this.beamFlare, this.beamLight);
     this.beam.visible = false;
     scene.add(this.beam);
     this.lance = null;           // { point, tick }
@@ -118,7 +141,8 @@ export class Cataclysms {
       new THREE.Mesh(new THREE.SphereGeometry(2.6, 24, 16), additive('#ff8a3c', 0.22)),
     );
     this.starLight = new THREE.PointLight('#fff0c8', 0, 400, 1.2);
-    this.star.add(this.starLight);
+    this.starFlare = makeFlare('#fff2d6', 16);
+    this.star.add(this.starFlare, this.starLight);
     this.star.visible = false;
     this.shell = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), additive('#fff2d0', 0.8));
     this.shell.visible = false;
@@ -306,6 +330,8 @@ export class Cataclysms {
       const pulse = 1 + Math.sin(performance.now() * 0.03) * 0.12;
       this.beam.children[1].scale.set(pulse, 1, pulse);
       this.beam.children[2].scale.set(pulse * 1.1, 1, pulse * 1.1);
+      this.beamFlare.scale.setScalar(16 * pulse);
+      this.beamFlare.material.rotation = performance.now() * 0.0006;
       this.lance.tick -= gameDt;
       if (this.lance.tick <= 0) {
         this.lance.tick = 0.1;
@@ -317,7 +343,7 @@ export class Cataclysms {
         for (let i = 0; i < 6; i++) {
           const a = Math.random() * Math.PI * 2, s = 3 + Math.random() * 8;
           this.particles.spawn(at.x, at.y + 0.2, at.z, Math.cos(a) * s, 2 + Math.random() * 7, Math.sin(a) * s,
-            { life: 0.3 + Math.random() * 0.4, size: 0.12 + Math.random() * 0.14, color: [1, 0.9, 0.55], glow: 1, gravity: 10 });
+            { life: 0.3 + Math.random() * 0.4, size: 0.12 + Math.random() * 0.14, color: [1, 0.9, 0.55], glow: 1, gravity: 10, sprite: i % 2 ? SPRITE.DOT : SPRITE.SPARKLE });
         }
         this.particles.smoke(at, 1, 0.8);
       }
@@ -329,7 +355,12 @@ export class Cataclysms {
     const s = this.singularity;
     if (!s) return;
     const now = performance.now();
-    this.holeDisc.rotation.z = now * 0.004;
+    this.holeSwirl.rotation.z = -now * 0.0024;
+    // The lensed copy and the bright rim face the viewer; the copy turns the other way, slower.
+    this.holeLens.quaternion.copy(this.camera.quaternion);
+    this.holeRim.quaternion.copy(this.camera.quaternion);
+    this.holeShade.quaternion.copy(this.camera.quaternion);
+    this.holeLens.rotateZ(now * 0.0011);
 
     if (s.stage === 'fly') {
       s.t += gameDt / 0.55;
@@ -363,7 +394,7 @@ export class Cataclysms {
         const p = s.to.clone().addScaledVector(dir, r);
         const inward = dir.clone().multiplyScalar(-r * 1.4), swirl = new THREE.Vector3().crossVectors(UP, dir).multiplyScalar(r * 0.9);
         this.particles.spawn(p.x, Math.max(p.y, 0.1), p.z, inward.x + swirl.x, inward.y + swirl.y, inward.z + swirl.z,
-          { life: 0.55 + Math.random() * 0.2, size: 0.14 + Math.random() * 0.2, color: Math.random() < 0.5 ? [0.75, 0.45, 1] : [1, 0.7, 0.35], glow: 1 });
+          { life: 0.55 + Math.random() * 0.2, size: 0.14 + Math.random() * 0.2, color: Math.random() < 0.5 ? [0.75, 0.45, 1] : [1, 0.7, 0.35], glow: 1, sprite: i % 2 ? SPRITE.DOT : SPRITE.SPARKLE });
       }
       if (s.t >= s.open) { s.stage = 'collapse'; s.t = 0; s.size = size; }
       return;
@@ -408,7 +439,8 @@ export class Cataclysms {
       for (let n = 0; n < 5; n++) {
         const p = position.clone().addScaledVector(new THREE.Vector3().randomDirection(), 2.5);
         this.particles.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4,
-          { life: 0.5 + Math.random() * 0.5, size: 1.2 + Math.random() * 1.6, color: n % 2 ? [1, 0.55, 0.15] : [0.2, 0.15, 0.18], glow: n % 2, grow: 1 });
+          n % 2 ? { life: 0.4 + Math.random() * 0.4, size: 2.2 + Math.random() * 2.4, color: [1, 0.9, 0.78], glow: 0.8, grow: 0.8, sprite: SPRITE.FIRE }
+            : { life: 0.9 + Math.random() * 0.8, size: 1.6 + Math.random() * 2, color: [0.2, 0.15, 0.18], grow: 1.4 });
       }
       if (k < 1) continue;
 
@@ -468,13 +500,15 @@ export class Cataclysms {
       const k = Math.min(n.t / swell, 1);
       this.star.position.copy(n.centre);
       this.star.scale.setScalar(0.3 + k * k * 4.2 + Math.sin(performance.now() * 0.05) * 0.12 * k);
-      this.starLight.intensity = 400 + k * 9000;
+      // It lights the town more and more, but only bleaches it at the very end.
+      this.starLight.intensity = 120 + k * k * k * 5200;
+      this.starFlare.material.rotation = performance.now() * 0.0004;
       // Light falling into it.
       for (let i = 0; i < 5; i++) {
         const dir = new THREE.Vector3().randomDirection(), r = 14 + Math.random() * 16;
         const p = n.centre.clone().addScaledVector(dir, r);
         this.particles.spawn(p.x, Math.max(p.y, 0.2), p.z, -dir.x * r * 1.6, -dir.y * r * 1.6, -dir.z * r * 1.6,
-          { life: 0.55, size: 0.2 + Math.random() * 0.25, color: [1, 0.9, 0.6], glow: 1 });
+          { life: 0.55, size: 0.2 + Math.random() * 0.25, color: [1, 0.9, 0.6], glow: 1, sprite: SPRITE.SPARKLE });
       }
       this.shake(0.15 + 0.35 * k);
       if (k < 1) return;
@@ -542,6 +576,11 @@ export class Cataclysms {
     this.shake(0.9 * this.spells.nearness(q.centre, 140));
     if (before < 2) this.spells.burst(q.centre.clone().setY(0.3), '#ffd9a0', 1500, 1.5, 58, '#d9b98a');
     if (q.radius >= 58) this.quake = null;
+  }
+
+  /** True while a spell here is drawing something that casts or changes shadows. */
+  get busy() {
+    return Boolean(this.singularity || this.meteors.length || this.strikes.length || this.rapture || this.lance || this.tornado || this.nova || this.dragon || this.quake);
   }
 
   /** Stop everything in progress (used when the world is rebuilt). */

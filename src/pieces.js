@@ -8,8 +8,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { slice, straddles, volume, centroid, uniquePoints } from './geom.js';
 import { monumentParts, PALETTE } from './world.js';
 
-// Surface textures by material kind: [file, tiles per metre]. 'plain' parts (leaves, cloth, straw) are untextured.
-const TEXTURES = { stone: ['stone', 0.22], plaster: ['plaster', 0.2], wood: ['wood', 0.45], roof: ['roof', 0.3] };
+// Surface textures by material kind: [file, tiles per metre]. 'plain' parts (freshly cut faces) are untextured.
+const TEXTURES = {
+  stone: ['stone', 0.22], plaster: ['plaster', 0.2], wood: ['wood', 0.45], roof: ['roof', 0.3],
+  leaf: ['leaf', 0.3], thatch: ['thatch', 0.3], cloth: ['cloth', 0.9],
+};
 
 /**
  * A material for stone pieces: flat colour from the vertices, with a tiling
@@ -588,6 +591,7 @@ export class Pieces {
 
   update(dt, timeScale) {
     this.impacts.length = 0;
+    this.moving = false;         // set below when any piece changed place or size this frame
     this.accumulator = Math.min(this.accumulator + dt * timeScale, STEP * 4);
     while (this.accumulator >= STEP) {
       this.world.step();
@@ -595,6 +599,7 @@ export class Pieces {
     }
 
     for (const piece of this.list.slice()) {
+      if (piece.rise !== null || piece.fade !== null) this.moving = true;
       if (piece.rise !== null) {
         piece.rise += dt / RISE_TIME;
         const t = THREE.MathUtils.clamp(piece.rise, 0, 1);
@@ -610,6 +615,7 @@ export class Pieces {
       }
       if (piece.fixed) continue;
 
+      if (!piece.body.isSleeping()) this.moving = true;
       const t = piece.body.translation();
       if (t.y < -30) { this.remove(piece); continue; }
       piece.mesh.position.set(t.x, t.y, t.z);

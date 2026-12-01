@@ -28,7 +28,7 @@ Each key casts its spell at the cursor without drawing. The buttons on the actio
 | `W` | **Quake** | `B` | 40 | An earthquake spreads outward and throws everything into the air. |
 | `M` | **Mend** | `R` | 0 | Rebuilds everything. |
 
-Runes can be drawn at any size, in either direction, starting anywhere, and a little crooked. A stroke that matches no rune fizzles.
+Runes can be drawn at any size, in either direction, starting anywhere, and a little crooked. While you draw, the name of the spell your stroke reads as so far appears beside the pen, so you can see what letting go will cast. A stroke that matches no rune fizzles.
 
 Mana comes back over time. Knocking pieces loose earns experience; each level adds 10 to your mana.
 
@@ -47,7 +47,7 @@ Mana comes back over time. Knocking pieces loose earns experience; each level ad
 
 Standing buildings block your way; loose rubble does not. `M` toggles sound.
 
-Tips for the webcam: sit so your face and hands are well lit and in frame, and look straight at the screen for the first second so head tracking can calibrate. The first hand the camera sees draws; a second hand steers. The view holds still while you draw.
+Tips for the webcam: sit so your face and hands are well lit and in frame, and look straight at the screen for the first second so head tracking can calibrate. The first hand the camera sees draws; a second hand steers. The view holds still while you draw. The pinch has to close properly to start a stroke, but then holds through a loosened grip, so a rune does not break off halfway.
 
 The big spells flash the screen with inverted "impact frames". The Flashes button turns that down.
 
@@ -83,10 +83,10 @@ Hand and face tracking run entirely in the browser. The tracking models and thei
 | `src/geom.js` | Convex solids and plane slicing |
 | `src/pieces.js` | Breakable pieces and their physics (Rapier) |
 | `src/player.js` | Walking, view direction and collision |
-| `src/world.js` | Sky, ground, lighting and the building blueprints |
+| `src/world.js` | The painted sky, ground, mountains, lighting and the building blueprints |
 | `src/props.js` | The statue in the town square |
 | `src/hand3d.js` | The on-screen hand that mirrors yours |
-| `src/fx.js`, `src/audio.js` | Particles, the rune trail, impact-frame speed lines, and sound |
+| `src/fx.js`, `src/audio.js` | Particles (painted smoke, fire and sparkles), light flares, the rune trail, impact-frame speed lines, and sound |
 
 A stroke is resampled to a fixed number of points, scaled to a standard box, and compared point by point with every rune in every way it can be drawn; the closest match within a tolerance wins. A straight stroke is a line whatever its direction.
 
@@ -102,5 +102,5 @@ These cover the slicing maths, pose classification, rune recognition (including 
 
 ## Assets and third-party code
 
-- `assets/` holds sound effects, surface textures, the deep-space panorama and three 3D models (the meteor, the statue and the dragon), all generated for this project with Higgsfield.
+- `assets/` holds everything generated for this project with Higgsfield: the sound effects (`sfx/`), the surface textures for stone, plaster, wood, roof tiles, thatch, leaves, cloth, grass, cobbles and dirt (`tex/`), the painted day sky, the deep-space panorama, the black hole's disc, the light flare, the particle sheet and the start-screen art (`img/`), and three 3D models: the meteor, the statue and the dragon (`models/`).
 - `vendor/` holds the libraries and tracking models, bundled so the game makes no external requests. See `vendor/README.md` for versions and licences.

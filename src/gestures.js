@@ -42,7 +42,10 @@ const FINGERS = [
 // than its middle joint. The gap between the two thresholds is hysteresis.
 const EXTEND_ON = 1.15, EXTEND_OFF = 1.02;
 // Thumb tip to index tip distance, in palm lengths.
-const PINCH_ON = 0.32, PINCH_OFF = 0.52;
+// The pinch is the pen for drawing runes. It has to close properly to start, but
+// then holds through a loosened grip: a stroke that breaks mid-rune is worse
+// than one that ends a moment late.
+const PINCH_ON = 0.32, PINCH_OFF = 0.62;
 // Index tip to its own knuckle, in palm lengths. Below this the finger is
 // folded into a fist, where thumb and index also touch but it is not a pinch.
 const FOLDED = 0.42;

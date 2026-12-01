@@ -79,7 +79,7 @@ test('pinch has hysteresis: a small opening does not release it', () => {
   const slightlyOpen = structuredClone(pinched);
   slightlyOpen[4].x -= 0.09; // about 0.4 palm lengths apart: between the on and off thresholds
   const g = reader.read(slightlyOpen, ASPECT);
-  assert.ok(g.pinchDist > 0.32 && g.pinchDist < 0.52, `pinchDist ${g.pinchDist}`);
+  assert.ok(g.pinchDist > 0.32 && g.pinchDist < 0.62, `pinchDist ${g.pinchDist}`);
   assert.equal(g.pinching, true);
   assert.equal(new GestureReader().read(slightlyOpen, ASPECT).pinching, false);
   assert.equal(reader.read(hand(), ASPECT).pinching, false);

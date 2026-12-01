@@ -4,6 +4,31 @@ import * as THREE from 'three';
 
 // --- Particles -------------------------------------------------------------
 
+// The four pictures in the particle sheet (assets/img/particles.png), left to right.
+export const SPRITE = { SMOKE: 0, FIRE: 1, SPARKLE: 2, DOT: 3 };
+const PARTICLE_SHEET = new URL('../assets/img/particles.png', import.meta.url).href;
+const FLARE_IMAGE = new URL('../assets/img/flare.jpg', import.meta.url).href;
+// The sparkle picture is mostly thin rays: drawn this much larger, its core matches a dot of the asked size.
+const SPARKLE_SCALE = 2.6;
+
+let flareMap = null;
+/**
+ * A star-shaped glare that always faces the camera and adds its light to whatever is behind it.
+ * @param {string} colour
+ * @param {number} size metres across
+ */
+export function makeFlare(colour, size) {
+  if (!flareMap) {
+    flareMap = new THREE.TextureLoader().load(FLARE_IMAGE);
+    flareMap.colorSpace = THREE.SRGBColorSpace;
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: flareMap, color: colour, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true,
+  }));
+  sprite.scale.setScalar(size);
+  return sprite;
+}
+
 export class Particles {
   constructor(scene, max = 1400) {
     this.max = max;
@@ -11,6 +36,8 @@ export class Particles {
     this.pos = new Float32Array(max * 3);
     this.col = new Float32Array(max * 3);
     this.aux = new Float32Array(max * 3);   // size, alpha, glow
+    this.look = new Float32Array(max * 2);  // which picture, and how far it is turned (radians)
+    this.spin = new Float32Array(max);
     this.vel = new Float32Array(max * 3);
     this.life = new Float32Array(max);
     this.span = new Float32Array(max);
@@ -22,29 +49,41 @@ export class Particles {
     geometry.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
     geometry.setAttribute('aux', new THREE.BufferAttribute(this.aux, 3));
+    geometry.setAttribute('look', new THREE.BufferAttribute(this.look, 2));
+    // The sheet holds raw display colours and is never shrunk, so pictures do not bleed into their neighbours.
+    const sheet = new THREE.TextureLoader().load(PARTICLE_SHEET);
+    sheet.generateMipmaps = false;
+    sheet.minFilter = sheet.magFilter = THREE.LinearFilter;
     const material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       // Premultiplied output: glow particles add light, dust particles cover what is behind.
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { scale: { value: 600 } },
+      uniforms: { scale: { value: 600 }, sheet: { value: sheet } },
       vertexShader: `
         attribute vec3 aux;
         attribute vec3 color;
+        attribute vec2 look;
         uniform float scale;
-        varying vec3 vColor; varying float vAlpha; varying float vGlow;
+        varying vec3 vColor; varying float vAlpha; varying float vGlow; varying vec3 vLook;
         void main() {
           vColor = color; vAlpha = aux.y; vGlow = aux.z;
+          vLook = vec3(look.x, cos(look.y), sin(look.y));
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = aux.x * scale / max(-mv.z, 0.1);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        varying vec3 vColor; varying float vAlpha; varying float vGlow;
+        uniform sampler2D sheet;
+        varying vec3 vColor; varying float vAlpha; varying float vGlow; varying vec3 vLook;
         void main() {
-          float d = length(gl_PointCoord - 0.5) * 2.0;
-          float a = smoothstep(1.0, 0.0, d) * vAlpha;
+          // Turn the picture about its middle, then pick its cell out of the sheet.
+          vec2 c = gl_PointCoord - 0.5;
+          vec2 uv = vec2(c.x * vLook.y - c.y * vLook.z, c.x * vLook.z + c.y * vLook.y) + 0.5;
+          vec4 texel = texture2D(sheet, vec2((floor(vLook.x + 0.5) + clamp(uv.x, 0.01, 0.99)) * 0.25, 1.0 - clamp(uv.y, 0.0, 1.0)));
+          // Fade to nothing at the rim, so a turned picture never shows its square corners.
+          float a = texel.a * smoothstep(1.0, 0.8, length(c) * 2.0) * vAlpha;
           // Encode before premultiplying, otherwise faint dust comes out glowing.
-          gl_FragColor = vec4(pow(vColor, vec3(1.0 / 2.2)) * a, a * (1.0 - vGlow));
+          gl_FragColor = vec4(pow(vColor, vec3(1.0 / 2.2)) * texel.rgb * a, a * (1.0 - vGlow));
         }`,
     });
     this.material = material;
@@ -55,7 +94,17 @@ export class Particles {
 
   setViewportHeight(pixels) { this.material.uniforms.scale.value = pixels; }
 
-  spawn(x, y, z, vx, vy, vz, { life, size, color, glow = 0, gravity = 0, grow = 0 }) {
+  /**
+   * @param {object} look
+   * @param {number} look.life seconds
+   * @param {number} look.size metres across
+   * @param {number[]} look.color r, g, b (0..1); multiplies the picture's own colours
+   * @param {number} [look.glow] 1 adds light, 0 covers what is behind
+   * @param {number} [look.grow] how much larger it is at the end of its life, as a fraction
+   * @param {number} [look.sprite] one of SPRITE; by default a dot when glowing, a puff of smoke otherwise
+   */
+  spawn(x, y, z, vx, vy, vz, { life, size, color, glow = 0, gravity = 0, grow = 0, sprite = glow ? SPRITE.DOT : SPRITE.SMOKE }) {
+    if (sprite === SPRITE.SPARKLE) size *= SPARKLE_SCALE;
     const i = this.next;
     this.next = (this.next + 1) % this.max;
     this.pos.set([x, y, z], i * 3);
@@ -64,6 +113,10 @@ export class Particles {
     this.life[i] = this.span[i] = life;
     this.size[i] = size; this.grow[i] = grow; this.gravity[i] = gravity;
     this.aux[i * 3 + 2] = glow;
+    this.look[i * 2] = sprite;
+    // Dots are round, so only the pictures need turning. Smoke and fire also keep turning slowly.
+    this.look[i * 2 + 1] = sprite === SPRITE.DOT ? 0 : Math.random() * Math.PI * 2;
+    this.spin[i] = sprite === SPRITE.SMOKE || sprite === SPRITE.FIRE ? (Math.random() - 0.5) * 1.6 : 0;
   }
 
   /** Sparks and stone dust where the blade passed through. */
@@ -71,7 +124,7 @@ export class Particles {
     for (let i = 0; i < 16; i++) {
       const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 7;
       this.spawn(p.x, p.y, p.z, Math.cos(a) * s, Math.random() * 5 + 1, Math.sin(a) * s,
-        { life: 0.35 + Math.random() * 0.5, size: 0.1 + Math.random() * 0.12, color: Math.random() < 0.4 ? [1, 1, 0.9] : [1, 0.62, 0.2], glow: 1, gravity: 9 });
+        { life: 0.35 + Math.random() * 0.5, size: 0.1 + Math.random() * 0.12, color: Math.random() < 0.4 ? [1, 1, 0.9] : [1, 0.62, 0.2], glow: 1, gravity: 9, sprite: i % 3 ? SPRITE.DOT : SPRITE.SPARKLE });
     }
     for (let i = 0; i < 9; i++) {
       const a = Math.random() * Math.PI * 2, s = 0.5 + Math.random() * 1.6;
@@ -97,11 +150,13 @@ export class Particles {
       const a = Math.random() * Math.PI * 2, up = Math.random(), s = (0.3 + Math.random()) * reach;
       const flat = Math.sqrt(1 - up * up);
       this.spawn(p.x, p.y, p.z, Math.cos(a) * flat * s, up * s * 0.9 + 1, Math.sin(a) * flat * s,
-        { life: 0.4 + Math.random() * 0.7, size: 0.16 + Math.random() * 0.3, color: Math.random() < 0.35 ? [1, 0.95, 0.7] : [1, 0.5, 0.12], glow: 1, gravity: 6 });
+        { life: 0.4 + Math.random() * 0.7, size: 0.16 + Math.random() * 0.3, color: Math.random() < 0.35 ? [1, 0.95, 0.7] : [1, 0.5, 0.12], glow: 1, gravity: 6, sprite: i % 4 ? SPRITE.DOT : SPRITE.SPARKLE });
     }
-    for (let i = 0; i < 6; i++) {
-      this.spawn(p.x + (Math.random() - 0.5), p.y + Math.random(), p.z + (Math.random() - 0.5), 0, 1.5, 0,
-        { life: 0.22 + Math.random() * 0.15, size: (2.2 + Math.random() * 2) * (0.6 + power), color: [1, 0.72, 0.3], glow: 1, grow: 1.2 });
+    // The fireball itself: a few painted bursts of flame, swelling and turning.
+    const spread = 1 + power * 1.5;
+    for (let i = 0; i < 9; i++) {
+      this.spawn(p.x + (Math.random() - 0.5) * spread, p.y + Math.random() * spread, p.z + (Math.random() - 0.5) * spread, (Math.random() - 0.5) * 3, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 3,
+        { life: 0.3 + Math.random() * 0.3, size: (2.4 + Math.random() * 2.2) * (0.6 + power), color: [1, 0.92, 0.8], glow: 0.75, grow: 1.1, sprite: SPRITE.FIRE });
     }
     this.smoke(p, Math.round(8 + power * 10), 1 + power * 2);
   }
@@ -118,7 +173,7 @@ export class Particles {
   /** One puff behind a flying fireball. */
   trail(p) {
     this.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5,
-      { life: 0.3 + Math.random() * 0.25, size: 0.35 + Math.random() * 0.3, color: [1, 0.55, 0.15], glow: 1 });
+      { life: 0.3 + Math.random() * 0.25, size: 0.6 + Math.random() * 0.5, color: [1, 0.9, 0.75], glow: 0.8, sprite: SPRITE.FIRE });
   }
 
   /** Sparks thrown out by a lightning strike. */
@@ -126,7 +181,7 @@ export class Particles {
     for (let i = 0; i < 46; i++) {
       const a = Math.random() * Math.PI * 2, s = 3 + Math.random() * 13;
       this.spawn(p.x, p.y + 0.2, p.z, Math.cos(a) * s, 1 + Math.random() * 9, Math.sin(a) * s,
-        { life: 0.3 + Math.random() * 0.6, size: 0.1 + Math.random() * 0.16, color: Math.random() < 0.5 ? [0.85, 0.95, 1] : [0.45, 0.7, 1], glow: 1, gravity: 12 });
+        { life: 0.3 + Math.random() * 0.6, size: 0.1 + Math.random() * 0.16, color: Math.random() < 0.5 ? [0.85, 0.95, 1] : [0.45, 0.7, 1], glow: 1, gravity: 12, sprite: i % 3 ? SPRITE.DOT : SPRITE.SPARKLE });
     }
     this.spawn(p.x, p.y + 0.6, p.z, 0, 0, 0, { life: 0.18, size: 6, color: [0.75, 0.88, 1], glow: 1, grow: 0.8 });
     this.smoke(p, 7, 1.2);
@@ -137,14 +192,14 @@ export class Particles {
     for (let i = 0; i < 3; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * radius;
       this.spawn(centre.x + Math.cos(a) * r, 0.1 + Math.random() * centre.y * 0.6, centre.z + Math.sin(a) * r, -Math.sin(a) * 1.2, 2.5 + Math.random() * 3, Math.cos(a) * 1.2,
-        { life: 0.8 + Math.random() * 0.7, size: 0.1 + Math.random() * 0.1, color: [0.4, 0.95, 0.85], glow: 1 });
+        { life: 0.8 + Math.random() * 0.7, size: 0.1 + Math.random() * 0.1, color: [0.4, 0.95, 0.85], glow: 1, sprite: SPRITE.SPARKLE });
     }
   }
 
   /** Rising motes while the monuments grow back. */
   mendMotes(p) {
     this.spawn(p.x + (Math.random() - 0.5) * 3, Math.random() * 1.5, p.z + (Math.random() - 0.5) * 3, 0, 2 + Math.random() * 3, 0,
-      { life: 1 + Math.random(), size: 0.12 + Math.random() * 0.1, color: [0.35, 0.95, 0.85], glow: 1 });
+      { life: 1 + Math.random(), size: 0.12 + Math.random() * 0.1, color: [0.35, 0.95, 0.85], glow: 1, sprite: SPRITE.SPARKLE });
   }
 
   update(dt) {
@@ -159,10 +214,11 @@ export class Particles {
       this.pos[j + 1] = Math.max(this.pos[j + 1] + this.vel[j + 1] * dt, 0.02);
       this.pos[j + 2] += this.vel[j + 2] * dt;
       this.aux[j] = this.size[i] * (1 + this.grow[i] * (1 - k));
-      this.aux[j + 1] = this.life[i] > 0 ? (this.aux[j + 2] > 0.5 ? k : k * 0.38) : 0;
+      this.aux[j + 1] = this.life[i] > 0 ? (this.aux[j + 2] > 0.5 ? k : k * 0.45) : 0;
+      this.look[i * 2 + 1] += this.spin[i] * dt;
     }
     const attrs = this.points.geometry.attributes;
-    attrs.position.needsUpdate = attrs.aux.needsUpdate = attrs.color.needsUpdate = true;
+    attrs.position.needsUpdate = attrs.aux.needsUpdate = attrs.color.needsUpdate = attrs.look.needsUpdate = true;
   }
 }
 
@@ -232,6 +288,7 @@ export class Overlay {
    * @param {number} view.x cursor x in CSS pixels
    * @param {number} view.y cursor y in CSS pixels
    * @param {{x:number, y:number}[]|null} view.stroke the rune being drawn, if any
+   * @param {{name:string, colour:string}|null} view.hint the spell the stroke currently reads as
    * @param {boolean} view.lifting a carried-spell is following the cursor
    * @param {number} view.stasis fraction of a stasis left, 0 when time is running
    */
@@ -320,6 +377,17 @@ export class Overlay {
       ctx.restore();
       const tip = view.stroke[view.stroke.length - 1];
       this.sparkle(tip.x, tip.y, 17, 1);
+      if (view.hint) {
+        // What the stroke reads as so far, beside the pen.
+        ctx.font = '700 22px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        // A dark outline keeps it readable over a bright sky.
+        ctx.lineWidth = 5; ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(12, 8, 28, 0.9)';
+        ctx.strokeText(view.hint.name, tip.x + 24, tip.y - 18);
+        ctx.fillStyle = `rgb(${view.hint.colour})`;
+        ctx.fillText(view.hint.name, tip.x + 24, tip.y - 18);
+      }
     } else if (view.present && view.lifting) {
       // Lift: two rings turning against each other.
       ctx.strokeStyle = 'rgba(94, 234, 212, 0.9)';

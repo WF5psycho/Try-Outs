@@ -38,7 +38,7 @@ const REST = { sunder: 0.3, ember: 0.3, mend: 0.5 };
 const DEFAULT_REST = 0.6;
 
 export const TIMING = {
-  releaseHold: 0.07,    // seconds the pen must stay up to count as letting go
+  releaseHold: 0.12,    // seconds the pen must stay up to count as letting go
   lostHold: 0.4,        // seconds without a hand before a stroke or a channelled spell ends
   denyRest: 0.9,        // pause after a refused spell
 };

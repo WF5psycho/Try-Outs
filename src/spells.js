@@ -2,6 +2,7 @@
 // the ember (a thrown fireball), the storm (a lightning strike) and the lift
 // (a field that carries stone).
 import * as THREE from 'three';
+import { makeFlare } from './fx.js';
 
 const EMBER_RANGE = 240;      // metres an ember flies before burning out
 const LIFT_RADIUS = 6.5;      // metres around the field centre that get picked up
@@ -29,7 +30,7 @@ export class Spells {
       mesh.scale.setScalar(scale);
       return mesh;
     };
-    this.orb.add(shell('#fff3c4', 1, 1), shell('#ff9a2e', 0.55, 1.9), shell('#ff5a1f', 0.2, 3.2));
+    this.orb.add(shell('#fff3c4', 1, 1), shell('#ff9a2e', 0.55, 1.9), shell('#ff5a1f', 0.2, 3.2), makeFlare('#ffc27a', 13));
     this.orbLight = new THREE.PointLight('#ff8a3c', 0, 40, 1.6);
     this.orb.add(this.orbLight);
     this.orb.visible = false;
@@ -284,6 +285,9 @@ export class Spells {
       this.particles.liftMotes(centre, LIFT_RADIUS);
     }
   }
+
+  /** True while a spell here is drawing something that casts or changes shadows. */
+  get busy() { return this.embers.length > 0 || this.lift !== null || this.bolt !== null; }
 
   /** Stop everything in progress (used when the world is rebuilt). */
   clear() {

@@ -17,7 +17,8 @@ import { HandRoles, AirStick } from './hands.js';
 import { HeadLook } from './gaze.js';
 import { Progress, COSTS, DRAINS } from './progress.js';
 import { Spellbook, Phase, SPELL_RUNES } from './spellbook.js';
-import { RUNE_OUTLINES } from './runes.js';
+import { RUNE_OUTLINES, recognise } from './runes.js';
+import { RUNE_SPELLS } from './spellbook.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -80,6 +81,9 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true, 
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+// Shadows are redrawn only when something that casts one has moved (see the frame loop):
+// a standing town costs one pass over its few hundred pieces instead of two.
+renderer.shadowMap.autoUpdate = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 
@@ -244,6 +248,7 @@ const view = {
 };
 const stats = Object.fromEntries([...SPELLS.map(spell => [spell.id, 0]), ['hits', 0], ['universes', 0], ['fizzles', 0]]);
 let mendFx = 0;
+let shadowAge = 0;         // seconds since the shadows were last redrawn
 let freedCounted = 0;          // pieces.freed already turned into experience
 
 function flash(amount, colour = '#fff3d6') {
@@ -319,12 +324,20 @@ const CAST = {
   },
 };
 
+// While a rune is being drawn: the spell it currently reads as, if any.
+const hint = { spell: null, frames: 0 };
+
 const book = new Spellbook({
   minSize: () => MIN_RUNE * Math.min(window.innerWidth, window.innerHeight),
   allow: (spell) => progress.canAfford(spell),
   emit(event, data) {
     switch (event) {
       case 'stroke': {
+        // Now and then, read the stroke so far and show which rune it looks like.
+        if (++hint.frames % 6 === 0) {
+          const guess = recognise(data.points, MIN_RUNE * Math.min(window.innerWidth, window.innerHeight));
+          hint.spell = guess ? RUNE_SPELLS[guess.name] : null;
+        }
         const first = data.points[0], last = data.points[data.points.length - 1];
         const reach = Math.hypot(last.x - first.x, last.y - first.y) / Math.hypot(window.innerWidth, window.innerHeight);
         sfx.drawing(Math.min(reach * 2 + data.points.length / 200, 1));
@@ -533,6 +546,7 @@ function frame() {
   const input = mode ? readInput(nowMs, dt) : { present: false, kind: 'pointer', landmarks: null, steer: { forward: 0, turn: 0 } };
   if (mode) book.update(input, dt);
   const drawing = book.phase === Phase.DRAWING;
+  if (!drawing) hint.spell = null;
 
   // Walking: keys, the on-screen stick and the steering hand all add up.
   const move = {
@@ -629,7 +643,13 @@ function frame() {
     }
   }
   particles.update(dt * Math.max(timeScale, 0.15));
-  environment.update(dt, camera.position);
+  // Redraw the shadows when the light or anything casting one has moved, and once a second
+  // regardless, which catches whatever arrives late (a model that has just loaded).
+  shadowAge += dt;
+  if (environment.update(dt, camera.position) || pieces.moving || spells.busy || cataclysms.busy || mendFx > 0 || shadowAge > 1) {
+    renderer.shadowMap.needsUpdate = true;
+    shadowAge = 0;
+  }
 
   if (input.landmarks) {
     const ndcX = (book.x / window.innerWidth) * 2 - 1, ndcY = -(book.y / window.innerHeight) * 2 + 1;
@@ -646,6 +666,7 @@ function frame() {
     present: mode !== null && (input.present || drawing),
     x: book.x, y: book.y,
     stroke: drawing ? book.points : null,
+    hint: drawing && hint.spell ? { name: SPELL[hint.spell].name, colour: SPELL[hint.spell].colour } : null,
     lifting: book.phase === Phase.CHANNELING,
     stasis: view.stasis / STASIS_TIME,
   }, dt);
