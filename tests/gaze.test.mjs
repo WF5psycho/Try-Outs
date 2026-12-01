@@ -60,8 +60,8 @@ test('the first second sets "straight ahead", wherever the player sits', () => {
 test('looking right turns right, harder the further you look; looking back stops', () => {
   const look = new HeadLook();
   settle(look, face(), 1.5);
-  assert.equal(settle(look, face({ nose: [-0.004, 0] }), 1).turn, 0, 'small movements are ignored');
-  const slight = settle(look, face({ nose: [-0.015, 0] }), 1).turn;
+  assert.equal(settle(look, face({ nose: [-0.006, 0] }), 1).turn, 0, 'small movements are ignored');
+  const slight = settle(look, face({ nose: [-0.02, 0] }), 1).turn;
   const far = settle(look, face({ nose: [-0.05, 0] }), 1).turn;
   assert.ok(slight > 0 && slight < far, `slight ${slight}, far ${far}`);
   assert.equal(far, 1);

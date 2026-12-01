@@ -523,10 +523,29 @@ function drawCamOverlay(input) {
 let lastFrame = performance.now();
 const clamp1 = (n) => Math.min(1, Math.max(-1, n));
 
+// If the game runs slowly, trade sharpness and then shadows for speed. Each step is taken once.
+const quality = { smoothed: 1 / 60, slowFor: 0, step: 0 };
+function watchFrameRate(rawDt) {
+  quality.smoothed += (rawDt - quality.smoothed) * 0.05;
+  quality.slowFor = quality.smoothed > 1 / 28 ? quality.slowFor + rawDt : 0;
+  if (quality.slowFor < 3 || quality.step >= 2) return;
+  quality.slowFor = 0;
+  quality.step++;
+  if (quality.step === 1 && renderer.getPixelRatio() > 1) {
+    renderer.setPixelRatio(1);
+    resize();
+  } else {
+    quality.step = 2;
+    renderer.shadowMap.enabled = false;
+    scene.traverse((node) => { if (node.material) node.material.needsUpdate = true; });
+  }
+}
+
 function frame() {
   requestAnimationFrame(frame);
   const nowMs = performance.now();
   const dt = Math.min((nowMs - lastFrame) / 1000, 0.05);
+  if (mode && document.visibilityState === 'visible') watchFrameRate(Math.min((nowMs - lastFrame) / 1000, 0.25));
   lastFrame = nowMs;
   if (!pieces) { renderer.render(scene, camera); return; }
 
@@ -745,7 +764,7 @@ Pieces.create(scene).then((created) => {
 
 // Small handle for automated checks; not used by the game itself.
 window.__sunder = {
-  book, stats, view, tracker, select, headLook, progress,
+  book, stats, view, tracker, select, headLook, progress, quality,
   get cataclysms() { return cataclysms; },
   /** Screen pixel of a world position, for aiming in tests. */
   screenOf(x, y, z) {

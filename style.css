@@ -41,9 +41,12 @@ html, body {
 /* The action bar: spells along the bottom, each with its key. */
 #spells {
   position: absolute;
-  left: 50%;
+  /* Centred with auto margins rather than a 50% offset, which would halve the room it has to wrap in. */
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: fit-content;
   bottom: max(14px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;

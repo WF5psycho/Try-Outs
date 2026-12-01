@@ -10,8 +10,8 @@ const NOSE_TIP = 1, FOREHEAD = 10, CHIN = 152, FACE_SIDE_A = 234, FACE_SIDE_B = 
 const EYES = [[33, 133, 468], [362, 263, 473]];
 
 const EYE_WEIGHT = 0.35;      // how much the eyes add on top of the head direction
-const DEAD_ZONE = 0.03;       // gaze this close to centre does not turn the view
-const FULL_TURN = 0.2;        // gaze offset that turns at full speed
+const DEAD_ZONE = 0.045;      // gaze this close to centre does not turn the view
+const FULL_TURN = 0.22;       // gaze offset that turns at full speed
 const PITCH_GAIN = 3.2;       // radians of view pitch per unit of vertical gaze
 const CALIBRATION_SAMPLES = 20;
 
