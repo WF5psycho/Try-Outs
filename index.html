@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Sunder — cut the world with your bare hand</title>
+  <meta name="description" content="A webcam spell-casting game. Point, pinch, drag and let go to slice stone monuments in two.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23241a4d'/%3E%3Cpath d='M6 25 26 7' stroke='%23ffb347' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "@dimforge/rapier3d-compat": "./vendor/rapier/rapier.mjs",
+      "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.mjs"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <canvas id="overlay"></canvas>
+  <div id="flash"></div>
+
+  <div id="hud" hidden>
+    <ul id="spells" aria-label="Spells">
+      <li class="spell active" id="spell-cut">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 28 16 16 28 4 16Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 25 27 7" stroke="#ffb347" stroke-width="3" stroke-linecap="round"/></svg>
+        <span>Sunder</span>
+      </li>
+      <li class="spell" id="spell-mend">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 26h16M10 20h12M12 14h8M14 8h4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span>Mend</span>
+      </li>
+    </ul>
+
+    <div id="tools">
+      <button id="btn-mend" type="button" title="Rebuild the monuments (R)">Mend</button>
+      <button id="btn-sound" type="button" title="Sound on/off (M)" aria-pressed="true">Sound on</button>
+      <button id="btn-help" type="button" title="How to play">?</button>
+    </div>
+
+    <div id="prompt" role="status" aria-live="polite">
+      <ol id="steps" aria-hidden="true"><li></li><li></li><li></li></ol>
+      <p id="prompt-text"></p>
+    </div>
+
+    <figure id="cam" hidden>
+      <video id="video" playsinline muted></video>
+      <canvas id="cam-overlay"></canvas>
+    </figure>
+  </div>
+
+  <section id="start">
+    <div class="card">
+      <h1>Sunder</h1>
+      <p class="tagline">Cut the world with your bare hand.</p>
+      <ol class="how">
+        <li><b>Point</b> one finger to summon the blade.</li>
+        <li><b>Pinch</b> thumb and finger where the cut begins.</li>
+        <li><b>Drag</b> across a monument, then <b>let go</b>.</li>
+        <li>Hold a <b>fist</b> to mend everything.</li>
+      </ol>
+      <p id="status" role="status" aria-live="polite">Loading…</p>
+      <div class="buttons">
+        <button id="btn-webcam" type="button" class="primary" disabled>Play with webcam</button>
+        <button id="btn-mouse" type="button" disabled>Play with mouse or touch</button>
+      </div>
+      <p class="fine">Hand tracking runs in your browser. The camera image never leaves this device.</p>
+    </div>
+  </section>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

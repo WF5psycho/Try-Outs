@@ -1,0 +1,297 @@
+// Cuttable stone pieces: each one is a convex mesh with a physics body.
+// Standing monuments are made of fixed pieces; a cut splits pieces along a
+// plane and turns whatever lies beyond the cut into loose, falling bodies.
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { slice, straddles, volume, centroid, uniquePoints } from './geom.js';
+import { monumentParts, PALETTE } from './world.js';
+
+const STEP = 1 / 60;
+const MAX_RANGE = 140;          // metres a cut reaches
+const MAX_LOOSE = 260;          // loose pieces kept before the smallest are cleared
+const RISE_TIME = 0.9;          // seconds for a monument part to grow back
+const GLOW_TIME = 1.8;          // seconds a fresh cut face stays hot
+
+const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+
+export class Pieces {
+  static async create(scene) {
+    await RAPIER.init();
+    return new Pieces(scene);
+  }
+
+  constructor(scene) {
+    this.scene = scene;
+    this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.world.timestep = STEP;
+    this.accumulator = 0;
+    this.list = [];
+    this.glows = [];
+    this.impacts = [];           // filled each update: { x, y, z, strength }
+    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92 });
+
+    const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0));
+    this.world.createCollider(RAPIER.ColliderDesc.cuboid(600, 1, 600).setFriction(0.9), ground);
+
+    this.rebuild(false);
+  }
+
+  get looseCount() { return this.list.reduce((n, p) => n + (p.fixed ? 0 : 1), 0); }
+
+  /** Remove everything and raise the monuments again. */
+  rebuild(animate = true) {
+    for (const piece of this.list.slice()) this.remove(piece);
+    for (const glow of this.glows) glow.material.dispose();
+    this.glows.length = 0;
+    for (const part of monumentParts()) {
+      const quat = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, part.rotY);
+      const piece = this.add(part.solid, new THREE.Vector3(...part.pos), quat, { fixed: true, building: part.building });
+      if (animate) {
+        piece.rise = -part.pos[1] * 0.05;   // lower parts start first
+        piece.mesh.scale.setScalar(0.001);
+      }
+    }
+  }
+
+  add(solid, position, quaternion, { fixed, building = null, linvel = null, angvel = null }) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(solid.pos, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(solid.col, 3));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.position.copy(position);
+    mesh.quaternion.copy(quaternion);
+    this.scene.add(mesh);
+
+    const desc = (fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic())
+      .setTranslation(position.x, position.y, position.z)
+      .setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w });
+    const body = this.world.createRigidBody(desc);
+    const vol = volume(solid.pos);
+    let collider = RAPIER.ColliderDesc.convexHull(uniquePoints(solid.pos));
+    if (!collider) {
+      // Hull construction can fail on a near-flat sliver: fall back to a ball of the same volume.
+      const c = centroid(solid.pos);
+      collider = RAPIER.ColliderDesc.ball(Math.cbrt((3 * Math.max(vol, 1e-4)) / (4 * Math.PI))).setTranslation(c[0], c[1], c[2]);
+    }
+    this.world.createCollider(collider.setFriction(0.35).setRestitution(0.04).setDensity(2), body);
+    if (linvel) body.setLinvel(linvel, true);
+    if (angvel) body.setAngvel(angvel, true);
+
+    const piece = { mesh, body, solid, building, fixed, volume: vol, rise: null, lastVy: 0, age: 0, fade: null };
+    this.list.push(piece);
+    return piece;
+  }
+
+  remove(piece) {
+    const i = this.list.indexOf(piece);
+    if (i >= 0) this.list.splice(i, 1);
+    this.glows = this.glows.filter(g => {
+      if (g.parent !== piece.mesh) return true;
+      g.material.dispose(); g.geometry.dispose();
+      return false;
+    });
+    this.scene.remove(piece.mesh);
+    piece.mesh.geometry.dispose();
+    this.world.removeRigidBody(piece.body);
+  }
+
+  release(piece, linvel, spin) {
+    piece.fixed = false;
+    piece.building = null;
+    piece.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    piece.body.setLinvel(linvel, true);
+    piece.body.setAngvel(spin, true);
+  }
+
+  /**
+   * Cut along the plane through the eye and the two view directions.
+   * @param {THREE.Vector3} eye camera position
+   * @param {THREE.Vector3} dirA direction through the start of the drawn line
+   * @param {THREE.Vector3} dirB direction through the end of the drawn line
+   * @returns {THREE.Vector3[]} world positions where stone was cut (empty on a miss)
+   */
+  cut(eye, dirA, dirB) {
+    const normal = new THREE.Vector3().crossVectors(dirA, dirB);
+    if (normal.lengthSq() < 1e-8) return [];
+    normal.normalize();
+    if (normal.y < 0) normal.negate();
+    const offset = normal.dot(eye);
+    const mid = dirA.clone().add(dirB).normalize();
+    const halfAngle = Math.acos(THREE.MathUtils.clamp(dirA.dot(dirB), -1, 1)) / 2;
+
+    // Which pieces does the drawn segment actually pass over?
+    const hitBuildings = new Set(), hitLoose = [];
+    for (const piece of this.list) {
+      if (piece.rise !== null || piece.fade !== null) continue;
+      const sphere = piece.mesh.geometry.boundingSphere;
+      const rel = tmpV.copy(sphere.center).applyQuaternion(piece.mesh.quaternion).add(piece.mesh.position).sub(eye);
+      const side = normal.dot(rel);
+      if (Math.abs(side) > sphere.radius) continue;
+      rel.addScaledVector(normal, -side);
+      const dist = rel.length();
+      if (dist > MAX_RANGE || dist < 1e-3) continue;
+      const angle = Math.acos(THREE.MathUtils.clamp(rel.dot(mid) / dist, -1, 1));
+      if (angle > halfAngle + Math.asin(Math.min(1, sphere.radius / dist)) * 0.5) continue;
+      const local = this.localPlane(piece, normal, offset);
+      if (!straddles(piece.solid.pos, local.x, local.y, local.z, local.d, 0.02)) continue;
+      if (piece.fixed) hitBuildings.add(piece.building); else hitLoose.push(piece);
+    }
+
+    const cuts = [];
+    // Sideways direction of the stroke, used to sweep the top off a level cut.
+    const sweep = dirB.clone().sub(dirA).setY(0);
+    if (sweep.lengthSq() > 1e-8) sweep.normalize();
+    // Downhill direction within the cut plane.
+    const slope = new THREE.Vector3(0, -1, 0).addScaledVector(normal, normal.y);
+    const steep = slope.length();
+    if (steep > 1e-4) slope.divideScalar(steep);
+
+    for (const building of hitBuildings) {
+      const members = this.list.filter(p => p.fixed && p.building === building && p.rise === null);
+      const results = members.map(piece => {
+        const local = this.localPlane(piece, normal, offset);
+        const split = slice(piece.solid, local.x, local.y, local.z, local.d, PALETTE.core);
+        if (split) return { piece, split, above: volume(split.above.pos), below: volume(split.below.pos) };
+        const c = centroid(piece.solid.pos);
+        const isAbove = local.x * c[0] + local.y * c[1] + local.z * c[2] - local.d > 0;
+        return { piece, split: null, above: isAbove ? piece.volume : 0, below: isAbove ? 0 : piece.volume };
+      });
+      const volAbove = results.reduce((s, r) => s + r.above, 0);
+      const volBelow = results.reduce((s, r) => s + r.below, 0);
+      // Normally the part above the cut comes loose. For a near-vertical cut
+      // neither side is "above", so the smaller side is the one that falls away.
+      const releaseAbove = normal.y > 0.2 || volAbove <= volBelow;
+      const away = normal.clone().multiplyScalar(releaseAbove ? 1 : -1).setY(0);
+      if (away.lengthSq() > 1e-8) away.normalize();
+      const level = normal.y * normal.y;
+      const push = new THREE.Vector3()
+        .addScaledVector(sweep, 4.2 * level)
+        .addScaledVector(slope, 3.2 * steep * normal.y)
+        .addScaledVector(away, 2.6 * (1 - normal.y) * (1 - normal.y));
+      push.y += 0.25;
+      const spin = new THREE.Vector3().crossVectors(THREE.Object3D.DEFAULT_UP, away).multiplyScalar(0.5 * (1 - level));
+
+      for (const r of results) {
+        const { piece, split } = r;
+        if (!split) {
+          const loose = releaseAbove ? r.above > 0 : r.below > 0;
+          if (loose) this.release(piece, push, spin);
+          continue;
+        }
+        const pos = piece.mesh.position.clone(), quat = piece.mesh.quaternion.clone();
+        this.remove(piece);
+        const kept = this.add(releaseAbove ? split.below : split.above, pos, quat, { fixed: true, building });
+        const freed = this.add(releaseAbove ? split.above : split.below, pos, quat, { fixed: false, linvel: push, angvel: spin });
+        this.addGlow(kept, releaseAbove ? split.capBelow : split.capAbove);
+        this.addGlow(freed, releaseAbove ? split.capAbove : split.capBelow);
+        cuts.push(this.capCentre(split.capBelow, pos, quat));
+      }
+    }
+
+    for (const piece of hitLoose) {
+      const local = this.localPlane(piece, normal, offset);
+      const split = slice(piece.solid, local.x, local.y, local.z, local.d, PALETTE.core);
+      if (!split) continue;
+      const pos = piece.mesh.position.clone(), quat = piece.mesh.quaternion.clone();
+      const v = piece.body.linvel(), w = piece.body.angvel();
+      this.remove(piece);
+      for (const [half, cap, sign] of [[split.above, split.capAbove, 1], [split.below, split.capBelow, -1]]) {
+        const linvel = { x: v.x + normal.x * sign * 0.9, y: v.y + normal.y * sign * 0.9 + 0.4, z: v.z + normal.z * sign * 0.9 };
+        this.addGlow(this.add(half, pos, quat, { fixed: false, linvel, angvel: w }), cap);
+      }
+      cuts.push(this.capCentre(split.capBelow, pos, quat));
+    }
+
+    this.trim();
+    return cuts;
+  }
+
+  /** The world plane expressed in a piece's local frame. */
+  localPlane(piece, normal, offset) {
+    const n = tmpV.copy(normal).applyQuaternion(tmpQ.copy(piece.mesh.quaternion).invert());
+    return { x: n.x, y: n.y, z: n.z, d: offset - normal.dot(piece.mesh.position) };
+  }
+
+  capCentre(cap, pos, quat) {
+    // Cap triangles all start at the polygon centre.
+    return new THREE.Vector3(cap[0], cap[1], cap[2]).applyQuaternion(quat).add(pos);
+  }
+
+  /** Overlay that makes a freshly cut face glow, then cool. */
+  addGlow(piece, cap) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(cap, 3));
+    const material = new THREE.MeshBasicMaterial({
+      color: '#d9731f', transparent: true, opacity: 1, blending: THREE.AdditiveBlending,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false,
+    });
+    const glow = new THREE.Mesh(geometry, material);
+    glow.userData.life = GLOW_TIME;
+    piece.mesh.add(glow);
+    this.glows.push(glow);
+  }
+
+  /** Keep the loose piece count bounded by fading out the smallest ones. */
+  trim() {
+    const loose = this.list.filter(p => !p.fixed && p.fade === null);
+    if (loose.length <= MAX_LOOSE) return;
+    loose.sort((a, b) => a.volume - b.volume);
+    for (let i = 0; i < loose.length - MAX_LOOSE; i++) loose[i].fade = 0.6;
+  }
+
+  update(dt, timeScale) {
+    this.impacts.length = 0;
+    this.accumulator = Math.min(this.accumulator + dt * timeScale, STEP * 4);
+    while (this.accumulator >= STEP) {
+      this.world.step();
+      this.accumulator -= STEP;
+    }
+
+    for (const piece of this.list.slice()) {
+      if (piece.rise !== null) {
+        piece.rise += dt / RISE_TIME;
+        const t = THREE.MathUtils.clamp(piece.rise, 0, 1);
+        // Grow from nothing with a slight overshoot.
+        const eased = 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
+        piece.mesh.scale.setScalar(Math.max(eased, 0.001));
+        if (t >= 1) { piece.rise = null; piece.mesh.scale.setScalar(1); }
+      }
+      if (piece.fade !== null) {
+        piece.fade -= dt;
+        piece.mesh.scale.setScalar(Math.max(piece.fade / 0.6, 0.001));
+        if (piece.fade <= 0) { this.remove(piece); continue; }
+      }
+      if (piece.fixed) continue;
+
+      const t = piece.body.translation();
+      if (t.y < -30) { this.remove(piece); continue; }
+      piece.mesh.position.set(t.x, t.y, t.z);
+      const r = piece.body.rotation();
+      piece.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+
+      // A sharp loss of downward speed means the piece just landed on something.
+      const vy = piece.body.linvel().y;
+      const stopped = vy - piece.lastVy;
+      if (piece.lastVy < -2.5 && stopped > 2 && timeScale > 0) {
+        this.impacts.push({ x: t.x, y: Math.max(t.y - 0.3, 0.05), z: t.z, strength: Math.min(1, stopped / 12) * Math.min(1, Math.cbrt(piece.volume) / 1.5) });
+      }
+      piece.lastVy = vy;
+      piece.age += dt;
+    }
+
+    for (let i = this.glows.length - 1; i >= 0; i--) {
+      const glow = this.glows[i];
+      glow.userData.life -= dt;
+      const k = Math.max(glow.userData.life / GLOW_TIME, 0);
+      glow.material.opacity = k * k;
+      if (k <= 0) {
+        glow.removeFromParent();
+        glow.geometry.dispose(); glow.material.dispose();
+        this.glows.splice(i, 1);
+      }
+    }
+  }
+}
